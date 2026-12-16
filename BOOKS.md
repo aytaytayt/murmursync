@@ -29,11 +29,13 @@ The first word starts 250 ms into the recording. The generator uses the EPUB's r
 
 ## Generate and check the index
 
-Use Python 3.10 or later. For M4B or MP3, install FFmpeg so that `ffprobe` is on your PATH. On Ubuntu, run `sudo apt install ffmpeg`. From the repository folder, substitute your EPUB path in both commands.
+1. Install [Python 3.10 or later](https://www.python.org/downloads/). For M4B or MP3, install [FFmpeg](https://ffmpeg.org/download.html) and check that `ffprobe -version` works in a terminal. On Ubuntu, run `sudo apt install ffmpeg`.
+2. Open [word_index.py](word_index.py) on GitHub and choose **Download raw file**. Save it in the folder that contains the EPUB, recording and word times.
+3. Open a terminal in that folder. Run the two commands below. Replace `Book.epub` with your filename. On Windows, use `py` in place of `python3`.
 
 ```bash
-python3 word_index.py "/path/to/Book.epub"
-python3 word_index.py --check "/path/to/Book.epub"
+python3 word_index.py "Book.epub"
+python3 word_index.py --check "Book.epub"
 ```
 
 The first command creates `Book.words.idx` beside the EPUB. The second checks it without writing. Copy the **EPUB, recording and index** to the same folder on the reader. Keep the source timings on your computer.
@@ -57,4 +59,4 @@ Pause, save a bookmark, change the font, margins or orientation and resume. Chec
 
 If **Audiobook** is missing, check the filenames, firmware and recording format. A missing or mismatched index leaves the EPUB readable. If the reader cannot read a section after one retry, playback stops. Reopen the book to try again. If the problem continues, copy the three reader files to a temporary folder, add the original `Book.words.timings` and run `--check` on that copy.
 
-[Back to installation](README.md)
+[Use the reader](README.md#use-the-reader) · [Install MurmurSync](README.md#install-murmursync)

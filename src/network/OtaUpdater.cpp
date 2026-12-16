@@ -20,7 +20,7 @@
 
 namespace {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/aytaytayt/metalio-readalong/releases/latest";
+constexpr char latestReleaseUrl[] = "https://api.github.com/repos/aytaytayt/murmursync/releases/latest";
 #else
 constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
 #endif
@@ -68,7 +68,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   });
   if (!ok) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    // GitHub returns 404 until the fork publishes a release.
+    // GitHub skips pre-releases and returns 404 until the first stable release.
     if (HttpDownloader::lastStatus() == 404) return NO_UPDATE;
 #endif
     LOG_ERR("OTA", "Release check fetch failed");

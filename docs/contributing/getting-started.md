@@ -1,8 +1,48 @@
 # Getting Started
 
-For **Metalio Readalong**, follow the [Plus build instructions](../../README.md#build-the-update). The fork uses Python 3.12 and PlatformIO 6.2.0. Run `python build.py` for a checked SD update or use the [Plus PlatformIO target](../../README.md#development) for development.
+## MurmurSync
 
-The instructions below describe upstream CrossPoint development.
+Use x86-64 Ubuntu 24.04 or Ubuntu under WSL 2. Work in your Linux home directory. PlatformIO’s tools and caches used about 11 GB on our test computer. Allow extra space for downloads, source and build files. [GitHub Codespaces](../../README.md#build-the-update) runs the same build in your browser.
+
+```bash
+sudo apt update
+sudo apt install -y git build-essential python3-venv curl ca-certificates xz-utils
+git clone --depth 1 https://github.com/aytaytayt/murmursync.git
+cd murmursync
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python build.py
+```
+
+You can also extract the [source ZIP](https://github.com/aytaytayt/murmursync/archive/refs/heads/main.zip) into an empty folder. Skip the clone and open a terminal beside `build.py` before creating the Python environment. The build still uses Git to fetch the SDK.
+
+The script runs the tests and builds the Plus app. It checks the chip, board tag, size, segments, checksum, embedded hash and narration features. It prints the exact file and SHA-256. Older files can remain in `dist`. In WSL, run `explorer.exe dist` to open the folder in Windows. The script never connects to a reader. If memory runs low, use `python build.py -j 2`.
+
+For a direct PlatformIO build, activate the same Python environment in a Git clone and run these commands.
+
+```bash
+git submodule update --init --recursive --depth 1
+pio run -e metalio_eink4_plus
+```
+
+The Plus target prepares the [verified audio libraries](../../scripts/readalong-codecs.sha256) and writes `.pio/build/metalio_eink4_plus/firmware.bin`. Plain `pio run` selects a different board. Use `python build.py` for the checked file in `dist`. Use `python build.py --test-only` to run the host tests without PlatformIO or the audio downloads.
+
+### Merge CrossPoint changes
+
+Use `git pull --ff-only origin main` to update a clean MurmurSync checkout. For an upstream merge, use a full clone. Run `git fetch --unshallow origin` first if you cloned with `--depth 1`. Create a branch from `main` and add the upstream remote once.
+
+```bash
+git remote add upstream https://github.com/crosspoint-reader/crosspoint-reader.git
+git fetch upstream
+git merge upstream/feat-metalio-eink4plus
+```
+
+Resolve conflicts and review the changes. If CrossPoint updated the SDK, set `ZIP_SDK` in [build.py](../../build.py) to the revision from `git rev-parse :freeink-sdk`. Check the [dependency notices](../../NOTICES.md) and run the full build. For a release, [collect the notices](../../licenses/README.md#release-files) in the same checkout.
+
+## Upstream CrossPoint
+
+The rest of this page describes upstream CrossPoint development. MurmurSync uses Python 3.12 and PlatformIO 6.2.0 as described above.
 
 ## Prerequisites
 

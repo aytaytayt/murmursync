@@ -18,13 +18,12 @@ The release `LICENSE` identifies the source revision and the SDK revision.
 It also lists the source packages for the libraries that PlatformIO downloads.
 Keep these sources and this license file available with the firmware downloads.
 
-To build the same source revision:
+### Rebuild a MurmurSync release
 
-1. Clone the repository with `git clone --recursive https://github.com/crosspoint-reader/crosspoint-reader.git`.
-2. Select the release tag with `git checkout <release-tag>`.
-3. Download the matching SDK with `git submodule update --init --recursive`.
-4. Follow `docs/contributing/getting-started.md` for the build tools.
-5. Build the required device with `pio run -e <environment>`.
+1. Run `git clone https://github.com/aytaytayt/murmursync.git` and `cd murmursync`.
+2. Run `git checkout <release-tag>` with the tag from the release page.
+3. Install the tools from the [MurmurSync build guide](../docs/contributing/getting-started.md#murmursync) in this checkout.
+4. Run `python build.py`. It fetches the matching SDK and builds the `metalio_eink4_plus` target.
 
 `platformio.ini` selects the platform, dependency versions, build flags, and patch scripts.
 The source packages listed in the release file include third-party code that the GitHub source archive omits.
@@ -71,10 +70,8 @@ Keep these questions separate from the notice changes.
 
 ## Release files
 
-Run `python3 scripts/build_release_license.py --env <environment> --output <path>` after the firmware build.
+Run `python scripts/build_release_license.py --env metalio_eink4_plus --repository aytaytayt/murmursync --output dist/LICENSE` after the firmware build.
 The script reads the installed dependency notices and writes one release `LICENSE` file.
 It does not download packages or create another source archive.
 
-For the final release, the workflow attaches the license file beside the firmware files.
-Manual release candidate builds upload one firmware ZIP per device.
-The web footer links to the license information in this repository.
+Publish the license file and SHA-256 checksum alongside the Plus firmware on the matching GitHub release.

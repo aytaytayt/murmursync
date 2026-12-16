@@ -37,7 +37,7 @@ sdkconfig.sticky
 sdkconfig.x4pro
 flake.*
 
-# Metalio Readalong
+# MurmurSync
 # Build products, downloads and local Python environments
 /.build/
 /dist/

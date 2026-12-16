@@ -1,17 +1,17 @@
 # Source and dependency notices
 
-This is an unofficial modification. No endorsement by CrossPoint, FreeInk, Metalio, Espressif or headphone manufacturers is implied.
+MurmurSync is an unofficial fork. The project claims no endorsement from CrossPoint, FreeInk, Metalio, Espressif or headphone manufacturers.
 
-The original contributions to Metalio Readalong are available under the [MIT licence](LICENSE). The upstream code and dependencies retain their own licences.
+The [MIT license](LICENSE) covers the original MurmurSync contributions. Each upstream project keeps its own license.
 
-- [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader/tree/1ba9ca2f70f12b910b11225a816d59416701f23f) is the upstream source for this fork. Its [MIT copyright and permission notice](licenses/CrossPoint-MIT.txt) is preserved. Readalong adds narration, timing and audio controls and changes the Plus build settings. Upstream dependencies retain their own terms.
-- The build retrieves [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk/tree/54e6408b33e7374422c4a484d1d6b04ab279e851) with the submodules recorded by CrossPoint.
-- The build retrieves unmodified headers and ESP32-S31 archives from [Espressif esp-adf-libs](https://github.com/espressif/esp-adf-libs/tree/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958). The [audio codec licence](https://github.com/espressif/esp-adf-libs/blob/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958/esp_audio_codec/LICENSE) and [extractor licence](https://github.com/espressif/esp-adf-libs/blob/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958/esp_extractor/LICENSE) restrict use to Espressif products. PlatformIO saves both licences in `.build/codecs/`. Running `python build.py` also copies them to `dist/`.
+- [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader/tree/1ba9ca2f70f12b910b11225a816d59416701f23f) supplies the reader software. MurmurSync adds audiobook controls, word timing and audio playback to the Plus build. The repository retains the [CrossPoint MIT notice](licenses/CrossPoint-MIT.txt) and [third-party notices](licenses/README.md).
+- The build retrieves [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk/tree/54e6408b33e7374422c4a484d1d6b04ab279e851) with the submodules that the SDK records.
+- The Plus build uses unmodified headers and ESP32-S31 libraries from [Espressif esp-adf-libs](https://github.com/espressif/esp-adf-libs/tree/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958). The [audio codec license](https://github.com/espressif/esp-adf-libs/blob/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958/esp_audio_codec/LICENSE) and [extractor license](https://github.com/espressif/esp-adf-libs/blob/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958/esp_extractor/LICENSE) restrict use to Espressif products. PlatformIO saves both licenses in `.build/codecs/`. Running `python build.py` also copies them to `dist/`.
 
-## Personal builds
+## Firmware releases
 
-This fork contains the CrossPoint source, its [third-party notices](licenses/README.md), upstream font assets and test books, plus the Readalong changes and host tools. The project does not distribute compiled Readalong firmware, Espressif codec archives, personal books or reader backups.
+The [MurmurSync releases](https://github.com/aytaytayt/murmursync/releases) provide the Plus firmware, its SHA-256 checksum and a separate `LICENSE` file. Use the source for the release tag that matches your download. The release license lists the exact source revision, SDK revision and dependencies. The [build guide](docs/contributing/getting-started.md#murmursync) explains how to fetch the SDK and libraries that GitHub omits from its source ZIP.
 
-[CrossPoint's firmware notices](https://github.com/crosspoint-reader/crosspoint-reader/blob/1ba9ca2f70f12b910b11225a816d59416701f23f/licenses/README.md) describe the combined firmware as GPLv3 and identify outstanding questions for some dependencies. The added audio libraries have separate product restrictions. Compatibility for distributing the combined binary has not been established. Build for your own compatible device on your computer or in your own Codespace. The same restrictions apply in either environment.
+[CrossPoint’s firmware notices](https://github.com/crosspoint-reader/crosspoint-reader/blob/1ba9ca2f70f12b910b11225a816d59416701f23f/licenses/README.md) describe the combined executable as GPLv3 because it includes wolfSSL. They also identify open questions about some dependencies. The Espressif audio components carry the separate terms above. The MIT license for original contributions does not change those terms.
 
-Before distributing any compiled image, resolve those terms, review the [GPLv3 conditions](https://www.gnu.org/licenses/gpl-3.0.html), and arrange all required notices and corresponding source for the exact build. The two downloaded licence files alone do not cover the complete firmware.
+Before redistributing a build, review the [GPLv3 conditions](licenses/GPL-3.0.txt), the component licenses and any permissions that apply to your distribution. Include the required notices and provide the corresponding source for the exact build.

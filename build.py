@@ -1,4 +1,4 @@
-"""Build a local Metalio E-Ink 4 Plus SD update. Never connects to a device."""
+"""Build MurmurSync for the Metalio E-Ink 4 Plus. This script never connects to a reader."""
 
 import argparse
 from functools import reduce
@@ -92,7 +92,7 @@ def build(jobs):
     digest = hashlib.sha256(image).hexdigest()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    name = f"metalio-eink4-plus-readalong-{digest[:12]}.bin"
+    name = f"murmursync-metalio-eink4-plus-{digest[:12]}.bin"
     libraries = ROOT / ".build/codecs"
     for notice in (libraries / "esp_audio_codec.LICENSE", libraries / "esp_extractor.LICENSE"):
         shutil.copyfile(notice, dist / notice.name)
