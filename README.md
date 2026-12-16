@@ -12,6 +12,7 @@ This unofficial [CrossPoint](https://github.com/crosspoint-reader/crosspoint-rea
 - **Skip ahead or go back.** When you turn a page, the recording jumps to the first spoken word on that page.
 - **Keep your place.** Change the font, margins or screen orientation. MurmurSync finds your place in the new layout. Bookmarks take you back to the word you saved.
 - **Listen offline.** Use the built-in speaker or Bluetooth headphones. You can still read ordinary EPUBs without audio.
+- **Airpods.** Click the stem to pause and play.
 
 ## Use the reader
 
