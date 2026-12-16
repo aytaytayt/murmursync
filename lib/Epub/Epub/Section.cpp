@@ -946,9 +946,9 @@ std::unique_ptr<Page> Section::loadPage(const int page) {
   return loadPageAt(page);
 }
 
-std::string Section::getTextFromSectionFile() {
+std::string Section::getTextFromSectionFile(int pageNumber) {
   std::string fullText;
-  auto p = loadPage(currentPage);
+  auto p = loadPage(pageNumber);
   if (p) {
     for (const auto& el : p->elements) {
       if (el->getTag() == TAG_PageLine) {

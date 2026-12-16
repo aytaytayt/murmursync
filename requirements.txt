@@ -1,2 +1,4 @@
--r lib/EpdFont/scripts/requirements.txt
--r scripts/requirements.txt
+platformio==6.2.0
+PyYAML==6.0.5
+Pillow==13.0.0
+freetype-py==2.5.1

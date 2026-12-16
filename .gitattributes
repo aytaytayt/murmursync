@@ -1,2 +1,9 @@
 # Preserve the original whitespace in copied license texts.
 licenses/*.txt -whitespace
+# Keep the update tools portable without changing upstream file handling.
+/build.py text eol=lf
+/word_index.py text eol=lf
+/tests/** text eol=lf
+/requirements.txt text eol=lf
+/codecs.sha256 text eol=lf
+/readalong.patch text eol=lf -whitespace

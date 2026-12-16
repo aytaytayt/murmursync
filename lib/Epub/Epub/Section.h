@@ -125,7 +125,8 @@ class Section {
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).
   std::unique_ptr<Page> loadPage(int page);
 
-  std::string getTextFromSectionFile();
+  std::string getTextFromSectionFile() { return getTextFromSectionFile(currentPage); }
+  std::string getTextFromSectionFile(int pageNumber);
 
   // Resolve an anchor from the in-progress build first, then the on-disk anchor map
   // (covers finalized sections and partials from a previous session).

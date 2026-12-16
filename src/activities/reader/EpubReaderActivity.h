@@ -16,6 +16,7 @@
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
+#include "Narration.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
@@ -170,7 +171,9 @@ class EpubReaderActivity final : public ReaderActivity {
   bool makeRoomForChapterBuild();
   static constexpr uint32_t BUILD_ROOM_WAIT_MS = 5000;
   static constexpr uint32_t BUILD_ROOM_STEP_MS = 50;
-  bool inputOverPage() const override { return overlay != Overlay::None || ReaderActivity::inputOverPage(); }
+  bool inputOverPage() const override {
+    return readerDialog.isActive() || overlay != Overlay::None || ReaderActivity::inputOverPage();
+  }
   // "Connecting Bluetooth…" or "Bluetooth failed" in place of the status bar title.
   mutable LinkNoteTitle linkNoteTitle;
   static constexpr size_t RENDER_MIN_FREE_HEAP = 24 * 1024;
@@ -256,10 +259,23 @@ class EpubReaderActivity final : public ReaderActivity {
   // to be noticed here rather than assumed away.
   uint8_t appliedOrientation = 0;
 
-  // Modal shown when a protected book refuses to open (loan expired /
-  // date unverified); OK exits, "Sync time" (when offered) verifies the
-  // clock over Wi-Fi and reopens the book.
-  OptionPopup loadFailurePopup;
+  // Shared by loan errors on open and audio controls on a loaded book.
+  OptionPopup readerDialog;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  std::unique_ptr<Narration> narration;
+  bool narrationRenderFailed = false;
+  bool narrationManual = false;
+  std::optional<Narration::Word> pendingSpokenBookmark;
+  int narrationPage = -1;
+  int narrationSpine = -1;
+  bool narrationNeedsNext = false;
+  void syncNarrationPage();
+  void manualNarrationTurn();
+  bool hasNarration() const { return narration && !isAtEndOfBook(); }
+  bool preventAutoSleep() override { return narration && narration->busy(); }
+#else
+  bool hasNarration() const { return false; }
+#endif
   // Protection error captured by loadBook() for handleLoadFailure(); the
   // failed Epub itself does not outlive loadBook().
   std::string loadProtectionError;
@@ -281,6 +297,10 @@ class EpubReaderActivity final : public ReaderActivity {
                               bool allowFastInitialRefresh)
       : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
   ~EpubReaderActivity() override;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  void onCovered() override;
+  void onExit() override;
+#endif
 
   void loop() override;
   void prepareForSleep() override;
@@ -295,5 +315,5 @@ class EpubReaderActivity final : public ReaderActivity {
   bool skipLoopDelay() override;
 
   ScreenshotInfo getScreenshotInfo() const override;
-  CrossPointPosition getCurrentPosition() const;
+  CrossPointPosition getCurrentPosition(int pageHint = -1) const;
 };

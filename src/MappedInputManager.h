@@ -56,11 +56,30 @@ class MappedInputManager {
   // Home-key actions so the next main-loop pass can dispatch them, while the
   // current action remains available for immediate Home cancellation.
   void update(bool deferHomeButtonAction = false) const;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Registered by the foreground reader. Activity changes clear this with the other shortcuts.
+  enum class BookPower { Off, Start, Playback };
+  void setBookPower(BookPower mode) const {
+    if (bookPower != mode) powerButtonClickInput.reset();
+    bookPower = mode;
+  }
+  bool audiobookClick() const { return bookClickFrame; }
+#endif
+  bool usesBookPower() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    return bookPower != BookPower::Off;
+#else
+    return false;
+#endif
+  }
   bool powerSleepClick() const { return powerSleepFrame; }
   bool wasPowerSingleClick() const {
     return powerSingleClickFrame || (wasReleased(Button::Power) && wasShortPowerReleased());
   }
   void resetPowerButtonInput() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    bookClickFrame = false;
+#endif
     powerButtonClickInput.reset();
     powerSingleClickFrame = false;
     powerSleepFrame = false;
@@ -140,6 +159,9 @@ class MappedInputManager {
   // Configured one-frame action, independent of the gesture that triggered it.
   HomeButtonAction homeButtonAction() const { return homeAction; }
   void resetHomeButtonInput() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    setBookPower(BookPower::Off);
+#endif
     homeButtonInput.reset();
     shortcutButtonInput.reset();
     deferredHomeAction = HomeButtonAction::Ignore;
@@ -201,6 +223,10 @@ class MappedInputManager {
   mutable bool shortcutLongFired = false;
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  mutable BookPower bookPower = BookPower::Off;
+  mutable bool bookClickFrame = false;
+#endif
   mutable bool powerSingleClickFrame = false;
   mutable bool powerSleepFrame = false;
   mutable bool deferredPowerSleepFrame = false;

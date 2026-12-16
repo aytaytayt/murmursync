@@ -30,6 +30,10 @@ class Activity {
   virtual ~Activity() = default;
   virtual void onEnter();
   virtual void onExit();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Called under the render lock before this activity stops receiving loop().
+  virtual void onCovered() {}
+#endif
   // Last chance to queue activity-owned state before sleep events are drained.
   virtual void prepareForSleep() {}
   virtual void loop() {}

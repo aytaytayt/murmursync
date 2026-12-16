@@ -123,6 +123,20 @@ bool isInReadFolder(const std::string& path) {
 struct ProgressRange {
   float start;
   float end;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  std::optional<uint32_t> textStart{};
+  uint32_t textEnd = UINT32_MAX;
+  void locate(const Section& section, int page) {
+    if (page < 0 || page >= section.pageCount) return;
+    if (page + 1 < section.pageCount) {
+      const auto next = section.getVisibleTextOffsetForPage(page + 1);
+      if (!next) return;
+      textEnd = *next;
+    } else if (section.isBuilding() || section.isPartial())
+      return;
+    textStart = section.getVisibleTextOffsetForPage(page);
+  }
+#endif
 };
 
 ProgressRange getPageProgressRange(const std::shared_ptr<Epub>& epub, const int spineIndex, const int page,
@@ -140,6 +154,11 @@ ProgressRange getPageProgressRange(const std::shared_ptr<Epub>& epub, const int 
 
 bool bookmarkMatchesProgress(const BookmarkEntry& bookmark, const int spineIndex, const int page, const int pageCount,
                              const ProgressRange& pageRange) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (pageRange.textStart && bookmark.hasVisibleTextOffset)
+    return bookmark.computedSpineIndex == spineIndex && bookmark.visibleTextOffset >= *pageRange.textStart &&
+           bookmark.visibleTextOffset < pageRange.textEnd;
+#endif
   if (bookmark.computedSpineIndex == spineIndex && bookmark.computedChapterPageCount == pageCount &&
       bookmark.computedChapterProgress == page) {
     return true;
@@ -238,6 +257,19 @@ ClipSelectionActivity::Selection lookupReturnSelectionFor(const ClippingResult& 
 }
 
 }  // namespace
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void EpubReaderActivity::onCovered() {
+  if (!narration || !narration->busy()) return;
+  narration->pause();
+  if (readerDialog.isActive()) readerDialog.dismiss();
+}
+
+void EpubReaderActivity::onExit() {
+  narration.reset();
+  ReaderActivity::onExit();
+}
+#endif
 
 EpubReaderActivity::~EpubReaderActivity() {
   ImageBlock::setExtractor(nullptr, nullptr);
@@ -341,6 +373,16 @@ bool EpubReaderActivity::loadBook() {
     }
   }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (Storage.exists((bookPath.substr(0, bookPath.rfind('.')) + ".timings").c_str())) {
+    narration = makeUniqueNoThrow<Narration>(readerDialog);
+    if (narration && !narration->load(bookPath, epub->getCachePath(), epub->getSpineItemsCount())) narration.reset();
+    if (narration && narration->indexed() && !isAtEndOfBook()) {
+      currentSpineIndex = narration->resumeSpine(currentSpineIndex);
+      pendingOffsetJump = narration->spokenOffset(currentSpineIndex);
+    }
+  }
+#endif
   loadLinkStack();
   loadCachedBookmarks();
   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
@@ -387,7 +429,7 @@ void EpubReaderActivity::openReaderMenu() {
   startActivityForResult(std::make_unique<EpubReaderMenuActivity>(
                              renderer, mappedInput, epub->getTitle(), position.displayPage(), position.totalPages,
                              bookProgressPercent, SETTINGS.orientation, !currentPageFootnotes.empty(),
-                             !cachedBookmarks.empty(), CLIPPINGS.hasClippings(), selectedMenuAction),
+                             !cachedBookmarks.empty(), CLIPPINGS.hasClippings(), hasNarration(), selectedMenuAction),
                          [this](const ActivityResult& result) {
                            const auto& menu = std::get<MenuResult>(result.data);
 
@@ -776,9 +818,101 @@ void EpubReaderActivity::openClippings() {
   });
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+// Called on the input task with the render lock. Read the page table once per
+// page, or once more when a partial layout has produced the following page.
+void EpubReaderActivity::syncNarrationPage() {
+  if (!narration || !section || isAtEndOfBook()) return;
+  if (!narration->indexed()) {
+    narrationManual = false;
+    return;
+  }
+  if (!narrationManual && narration->takeReposition()) {
+    const int spine = narration->resumeSpine(currentSpineIndex);
+    if (const auto offset = narration->spokenOffset(spine)) {
+      const auto target = spine == currentSpineIndex ? section->getPageForVisibleTextOffset(*offset) : std::nullopt;
+      if (!target || *target != section->currentPage) {
+        clearDeferredReposition();
+        narrationPage = -1;
+        if (target) {
+          section->currentPage = *target;
+        } else {
+          currentSpineIndex = spine;
+          pendingOffsetJump = *offset;
+          nextPageNumber = 0;
+          section.reset();
+        }
+        requestUpdate();
+        if (!section) return;
+      }
+    }
+  }
+  const int page = section->currentPage;
+  if (page < 0 || page >= section->pageCount) return;
+  const bool haveNext = page + 1 < section->pageCount;
+  if (!narrationManual && page == narrationPage && narrationSpine == currentSpineIndex &&
+      !(narrationNeedsNext && haveNext))
+    return;
+  const auto start = section->getVisibleTextOffsetForPage(page);
+  if (!start) return;
+  const auto next = haveNext ? section->getVisibleTextOffsetForPage(page + 1) : std::nullopt;
+  narration->setPage(currentSpineIndex, *start, next, narrationManual);
+  narrationManual = false;
+  narrationSpine = currentSpineIndex;
+  narrationPage = page;
+  narrationNeedsNext = !haveNext && (section->isBuilding() || section->isPartial());
+}
+
+void EpubReaderActivity::manualNarrationTurn() {
+  if (!narration || !narration->holdForPage(currentSpineIndex)) return;
+  if (pendingSpokenBookmark && pendingSpokenBookmark->spine != currentSpineIndex) pendingSpokenBookmark.reset();
+  narrationManual = true;
+  syncNarrationPage();
+}
+#endif
+
 void EpubReaderActivity::loop() {
-  if (loadFailurePopup.isActive()) {
-    loadFailurePopup.handleInput(mappedInput, [this] { requestUpdate(); });
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration && (narration->indexed() || narrationManual)) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock()) {
+      syncNarrationPage();
+      if (pendingSpokenBookmark && section && pendingSpokenBookmark->spine == currentSpineIndex) {
+        lock.unlock();
+        addBookmark();
+      }
+    }
+  }
+  using BookPower = MappedInputManager::BookPower;
+  const bool controls = hasNarration() && (!inputOverPage() || narration->menuOpen());
+  mappedInput.setBookPower(!controls                 ? BookPower::Off
+                           : narration->hasSession() ? BookPower::Playback
+                                                     : BookPower::Start);
+  const bool powerClick = controls && mappedInput.audiobookClick();
+  // Do not wait for a page to finish drawing just to read a Bluetooth report. Audio needs this loop.
+  const bool report = narration && narration->needsPoll() && !(narration->active() && RenderLock::peek());
+  if (narration && (readerDialog.isActive() || powerClick || report)) {
+    // A choice may replace labels still in use by a highlight repaint.
+    RenderLock lock;
+    syncNarrationPage();
+    if (narration->poll(currentSpineIndex, powerClick, controls)) {
+      if (narration->busy()) {
+        automaticPageTurnActive = false;
+        autoTurnOption = 0;
+      }
+      requestUpdate();
+      return;
+    }
+    if (readerDialog.isActive()) {
+      const bool progress = narration->busy();
+      readerDialog.handleInput(mappedInput, [this] { requestUpdate(); });
+      if (!readerDialog.isActive() && (progress || !narration->active())) narration->pause();
+      return;
+    }
+  }
+#endif
+  if (readerDialog.isActive()) {
+    readerDialog.handleInput(mappedInput, [this] { requestUpdate(); });
     return;
   }
   if (!epub) {
@@ -846,12 +980,29 @@ void EpubReaderActivity::loop() {
 
   if (atEndOfBook) {
     pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (narration) pendingReadFolderMove = false;  // Keep the recording and book together.
+#endif
   } else {
     pendingReadFolderMove = false;
   }
 
   const auto touch =
       ReaderUtils::detectTouchPageTurn(renderer, mappedInput, ReaderUtils::isRtlBookLanguage(epub->getLanguage()));
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration && narration->active()) {
+    if (atEndOfBook || overlay != Overlay::None || mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      narration->pause();
+    } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+               ReaderUtils::isTouchMenuGesture(renderer, mappedInput)) {
+      RenderLock lock;
+      narration->menu(currentSpineIndex);
+      requestUpdate();
+      return;
+    }
+  }
+#endif
 
   if (showBookmarkMessage && (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
     showBookmarkMessage = false;
@@ -1110,6 +1261,9 @@ void EpubReaderActivity::loop() {
       --queued;
     }
     readerSession.noteTurn(forward, succeeded);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (succeeded) manualNarrationTurn();
+#endif
     queuedTurnTouch = succeeded && pendingManualTurnTouch;
     pendingManualTurnTouch = false;
     requestUpdate();
@@ -1133,6 +1287,36 @@ void EpubReaderActivity::loop() {
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (narration && narration->active()) {
+      RenderLock lock(RenderLock::Mode::Try);
+      if (lock.ownsLock() && narrationRenderFailed) {
+        narration->pause();
+        return;
+      }
+      if (!lock.ownsLock() || !section) {  // Keep decoding while the page is drawn.
+        if (!narrationManual) narration->refill();
+        return;
+      }
+      syncNarrationPage();
+      if (!section || narrationManual) return;
+      const auto step = narration->stream(currentSpineIndex);
+      if (step == Narration::Step::Page && section->currentPage + 1 < section->pageCount) {
+        clearDeferredReposition();
+        ++section->currentPage;
+        readerSession.noteTurn(true, true);
+      } else if (step == Narration::Step::Next) {
+        clearDeferredReposition();
+        ++currentSpineIndex;
+        nextPageNumber = 0;
+        section.reset();
+        readerSession.noteTurn(true, true);
+      }
+      if (step != Narration::Step::Continue) requestUpdate();
+      // With sound in hand, let the chapter build and the next page's glyphs catch up.
+      if (step != Narration::Step::Continue || narration->hungry()) return;
+    }
+#endif
     // Nothing to act on in this frame: build more of the chapter or prewarm ahead.
     if (!backgroundBuildTick()) {
       idlePrewarmTick();
@@ -1223,6 +1407,9 @@ void EpubReaderActivity::jumpToPercent(int percent) {
     nextPageNumber = 0;
     pendingPercentJump = true;
     section.reset();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    manualNarrationTurn();
+#endif
   }
   requestUpdate();
 }
@@ -1230,6 +1417,13 @@ void EpubReaderActivity::jumpToPercent(int percent) {
 void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   if (sync.hasVisibleTextOffset && sync.spineIndex >= 0 && sync.spineIndex < epub->getSpineItemsCount()) {
     RenderLock lock;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (narration) {
+      narrationManual = false;
+      narrationPage = -1;
+      narration->jump(sync.spineIndex, sync.visibleTextOffset);
+    }
+#endif
     clearDeferredReposition();
     const auto page = section && currentSpineIndex == sync.spineIndex
                           ? section->getPageForVisibleTextOffset(sync.visibleTextOffset)
@@ -1274,6 +1468,9 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   } else if (!section) {
     nextPageNumber = targetPage;
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  manualNarrationTurn();
+#endif
   requestUpdate();
 }
 
@@ -1298,6 +1495,17 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
   };
 
   switch (action) {
+    case EpubReaderMenuActivity::MenuAction::NARRATION:
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (hasNarration()) {
+        RenderLock lock;
+        automaticPageTurnActive = false;
+        autoTurnOption = 0;
+        narration->menu(currentSpineIndex);
+        requestUpdate();
+      }
+#endif
+      break;
     case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {
       int tocIndex;
       // Release the section while the chapter list is up (mirrors the
@@ -1331,6 +1539,9 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
             pendingAnchor = chapterResult.anchor;
             nextPageNumber = 0;
             section.reset();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+            manualNarrationTurn();
+#endif
             requestUpdate();
           });
       break;
@@ -1584,7 +1795,11 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   RenderLock lock;
-  return pageTurnLocked(isForwardTurn);
+  const bool turned = pageTurnLocked(isForwardTurn);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (turned) manualNarrationTurn();
+#endif
+  return turned;
 }
 
 bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
@@ -1626,27 +1841,21 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
 }
 
 bool EpubReaderActivity::skipPages(int amount) {
+  RenderLock lock;
   if (!section) return false;
   bleturner::acknowledgeLinkNote();
-  if (amount > 0) {
-    RenderLock lock;
-    nextPageNumber = 0;
-    currentSpineIndex++;
-    section.reset();
-    return true;
+  if (amount <= 0 && section->currentPage > 0) {
+    section->currentPage = 0;
   } else {
-    if (section->currentPage > 0) {
-      section->currentPage = 0;
-      return true;
-    } else if (currentSpineIndex > 0) {
-      RenderLock lock;
-      nextPageNumber = 0;
-      currentSpineIndex--;
-      section.reset();
-      return true;
-    }
+    if (amount <= 0 && currentSpineIndex <= 0) return false;
+    nextPageNumber = 0;
+    currentSpineIndex += amount > 0 ? 1 : -1;
+    section.reset();
   }
-  return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  manualNarrationTurn();
+#endif
+  return true;
 }
 
 // Failed protected open: show the standard option dialog (wrapped message)
@@ -1665,7 +1874,7 @@ bool EpubReaderActivity::handleLoadFailure() {
   }
   const char* options[2] = {I18N.get(offerSync ? StrId::STR_CLOCK_SYNC_NOW : StrId::STR_OK_BUTTON),
                             I18N.get(StrId::STR_OK_BUTTON)};
-  loadFailurePopup.showMessage("", I18N.get(msg), options, offerSync ? 2 : 1, 0, [this, offerSync](const int index) {
+  readerDialog.showMessage("", I18N.get(msg), options, offerSync ? 2 : 1, 0, [this, offerSync](const int index) {
     if (offerSync && index == 0) {
       beginLoanTimeSync();
       return;
@@ -1695,7 +1904,7 @@ void EpubReaderActivity::beginLoanTimeSync() {
     if (!synced) {
       // Reopening would hit the same unverified-time refusal: offer a retry.
       const char* options[2] = {I18N.get(StrId::STR_RETRY), I18N.get(StrId::STR_OK_BUTTON)};
-      loadFailurePopup.showMessage("", I18N.get(StrId::STR_CLOCK_SYNC_FAIL), options, 2, 0, [this](const int index) {
+      readerDialog.showMessage("", I18N.get(StrId::STR_CLOCK_SYNC_FAIL), options, 2, 0, [this](const int index) {
         if (index == 0) {
           beginLoanTimeSync();
           return;
@@ -1715,9 +1924,9 @@ void EpubReaderActivity::beginLoanTimeSync() {
 }
 
 void EpubReaderActivity::render(RenderLock&& lock) {
-  if (loadFailurePopup.isActive()) {
+  if (readerDialog.isActive()) {
     renderer.clearScreen();
-    loadFailurePopup.processRender(renderer, mappedInput);
+    readerDialog.processRender(renderer, mappedInput);
     return;
   }
   ReaderActivity::render(std::move(lock));
@@ -1755,6 +1964,9 @@ bool EpubReaderActivity::backgroundBuildWanted() const {
 }
 
 bool EpubReaderActivity::skipLoopDelay() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration && narration->hungry()) return true;
+#endif
   // The main loop holds the render lock while querying this hint. It keeps yielding while a button
   // is down: a press that starts inside a long build step gets its second debounce sample ~5 ms
   // after the step instead of after a 10 ms sleep.
@@ -1764,6 +1976,10 @@ bool EpubReaderActivity::skipLoopDelay() {
 void EpubReaderActivity::renderBook() {
   currentPageLinks.clear();
   if (!epub) return;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The loop owns audio. Pause after a failed render unless a retry is queued.
+  narrationRenderFailed = true;
+#endif
   // A radio start in flight takes ~50 KB while the stack comes up: the page waits for it rather than
   // take the heap beside it (X3: abort() in a page restore at free 22,676 B). About 20 ms, once a visit.
   bleturner::settleStart();
@@ -1834,7 +2050,11 @@ void EpubReaderActivity::renderBook() {
     const bool cacheLoaded = section->loadSectionFile(renderSpec);
     if (cacheLoaded) {
       cachedChapterTotalPageCount = 0;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      if (!narration) cachedVisibleTextOffset.reset();
+#else
       cachedVisibleTextOffset.reset();
+#endif
     }
     const bool cacheComplete = cacheLoaded && !section->isPartial();
     const bool explicitOffsetJump = pendingOffsetJump.has_value();
@@ -1876,8 +2096,9 @@ void EpubReaderActivity::renderBook() {
         const bool anchorJump = !pendingAnchor.empty();
 
         if (section->isPartial() &&
-            (anchorJump ? section->getPageForAnchor(pendingAnchor).has_value()
-                        : target + PARTIAL_REBUILD_START_MARGIN < static_cast<int>(section->pageCount))) {
+            (anchorJump   ? section->getPageForAnchor(pendingAnchor).has_value()
+             : offsetJump ? section->getPageForVisibleTextOffset(*offsetJump).has_value()
+                          : target + PARTIAL_REBUILD_START_MARGIN < static_cast<int>(section->pageCount))) {
           LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", target, section->pageCount);
         } else {
           const size_t spineBytes =
@@ -1990,8 +2211,13 @@ void EpubReaderActivity::renderBook() {
     }
   }
 
-  // The two loops below build on until the page to show exists.
-  if ((section->isPartial() || section->isBuilding()) && section->currentPage >= static_cast<int>(section->pageCount) &&
+  // A remote can keep background layout parked. Indexed audio needs the
+  // following page's offset even then, so include it in the foreground build.
+  int layoutTarget = section->currentPage;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration && narration->indexed()) ++layoutTarget;
+#endif
+  if ((section->isPartial() || section->isBuilding()) && layoutTarget >= static_cast<int>(section->pageCount) &&
       !makeRoomForChapterBuild()) {
     section.reset();
     showBuildError(tr(STR_BT_BUILD_REFUSED));
@@ -2001,14 +2227,14 @@ void EpubReaderActivity::renderBook() {
     GUI.drawPopup(renderer, tr(STR_INDEXING));
     pagesUntilFullRefresh = 1;
   }
-  while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
+  while (section->isPartial() && layoutTarget >= static_cast<int>(section->pageCount)) {
     if (!section->isBuilding() && !section->startBuild(renderSpec)) {
       LOG_ERR("ERS", "Failed to start partial extension build");
       section.reset();
       showBuildError();
       return;
     }
-    while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
+    while (!section->isBuildComplete() && layoutTarget >= static_cast<int>(section->pageCount)) {
       if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
         LOG_ERR("ERS", "Failed during incremental section build");
         section.reset();
@@ -2018,7 +2244,7 @@ void EpubReaderActivity::renderBook() {
     }
   }
   if (section->isBuilding()) {
-    while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
+    while (!section->isBuildComplete() && layoutTarget >= static_cast<int>(section->pageCount)) {
       if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
         LOG_ERR("ERS", "Failed during incremental section build");
         section.reset();
@@ -2078,6 +2304,9 @@ void EpubReaderActivity::renderBook() {
         showPendingSyncSaveError();
         return;
       }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      narrationRenderFailed = false;
+#endif
       requestUpdate();
       showPendingSyncSaveError();
       return;
@@ -2085,6 +2314,9 @@ void EpubReaderActivity::renderBook() {
     pageLoadRetryCount = 0;
 
     currentPageVisibleOffset = p->visibleTextOffset;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    narrationPage = -1;
+#endif
     currentPageFootnotes = std::move(p->footnotes);
     currentPageLinks = std::move(p->links);
     currentPageLinkMarginLeft = orientedMarginLeft;
@@ -2095,6 +2327,9 @@ void EpubReaderActivity::renderBook() {
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
     lastRenderCompleteMs = millis();
     markPageRendered();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    narrationRenderFailed = false;
+#endif
   }
 
   const int estimatedTotalPages = section->estimatedTotalPages();
@@ -2211,6 +2446,12 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
 
 void EpubReaderActivity::rememberCurrentContentOffset() {
   cachedVisibleTextOffset.reset();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration) {
+    cachedVisibleTextOffset = narration->spokenOffset(currentSpineIndex);
+    if (cachedVisibleTextOffset) return;
+  }
+#endif
   if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
     cachedVisibleTextOffset = section->getVisibleTextOffsetForPage(static_cast<uint16_t>(section->currentPage));
   }
@@ -3187,6 +3428,9 @@ void EpubReaderActivity::handleOverlayInput() {
         pendingAnchor = item.anchor;
         nextPageNumber = 0;
         section.reset();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        manualNarrationTurn();
+#endif
       }
       overlay = Overlay::None;
       discardOverlayPage();
@@ -3352,7 +3596,7 @@ void EpubReaderActivity::applyReaderTextSettings() {
 void EpubReaderActivity::buildMoreActions() {
   using MA = EpubReaderMenuActivity::MenuAction;
   EpubReaderMenuActivity::buildMenuItems(moreItems, !currentPageFootnotes.empty(), !cachedBookmarks.empty(),
-                                         CLIPPINGS.hasClippings());
+                                         CLIPPINGS.hasClippings(), hasNarration());
   moreItems.erase(std::remove_if(moreItems.begin(), moreItems.end(),
                                  [](const auto& item) {
                                    return item.action == MA::SELECT_CHAPTER || item.action == MA::TEXT_SETTINGS;
@@ -3584,6 +3828,9 @@ void EpubReaderActivity::restoreSavedPosition() {
 }
 
 void EpubReaderActivity::prepareForSleep() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration) narration->stop();
+#endif
   ReaderActivity::prepareForSleep();
   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
@@ -3610,18 +3857,41 @@ void EpubReaderActivity::loadCachedBookmarks() {
 }
 
 void EpubReaderActivity::addBookmark() {
-  if (!section || !epub) return;
+  if (!epub) return;
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, section ? section->currentPage : -1);
   int currentPage;
   int pageCount;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  std::optional<uint32_t> spoken;
+#endif
   {
     RenderLock lock;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    // A shortcut can arrive just before the loop advances the chapter. Keep
+    // the word at the instant of the press and wait for its page summary.
+    if (narration && !pendingSpokenBookmark) pendingSpokenBookmark = narration->spokenWord();
+    if (pendingSpokenBookmark) {
+      if (!section || pendingSpokenBookmark->spine != currentSpineIndex) return;
+      spoken = pendingSpokenBookmark->offset;
+      pendingSpokenBookmark.reset();
+    }
+#endif
+    if (!section) return;
     pageCount = section->estimatedTotalPages();
     currentPage = section->currentPage;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    // An early refresh can already be displaying the following page.
+    if (spoken) {
+      if (const auto page = section->getPageForVisibleTextOffset(*spoken)) currentPage = *page;
+    }
+#endif
   }
 
-  SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition());
-  const ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, currentPage, pageCount);
+  SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition(currentPage));
+  ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, currentPage, pageCount);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration) pageRange.locate(*section, currentPage);
+#endif
 
   const size_t bookmarkCountBeforeToggle = cachedBookmarks.size();
   cachedBookmarks.erase(std::remove_if(cachedBookmarks.begin(), cachedBookmarks.end(),
@@ -3636,7 +3906,7 @@ void EpubReaderActivity::addBookmark() {
   } else {
     std::string pageText;
     if (currentPage >= 0 && currentPage < pageCount) {
-      pageText = section->getTextFromSectionFile();
+      pageText = section->getTextFromSectionFile(currentPage);
     }
     BookmarkEntry entry;
     entry.percentage = progress.percentage;
@@ -3645,18 +3915,20 @@ void EpubReaderActivity::addBookmark() {
     entry.computedSpineIndex = currentSpineIndex;
     entry.computedChapterPageCount = pageCount;
     entry.computedChapterProgress = currentPage;
-    const std::optional<uint32_t> offset =
-        currentPageVisibleOffset.has_value() ? currentPageVisibleOffset
-        : (currentPage >= 0 && currentPage < section->pageCount)
-            ? section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage))
-            : std::nullopt;
+    std::optional<uint32_t> offset = currentPageVisibleOffset.has_value() ? currentPageVisibleOffset
+                                     : (currentPage >= 0 && currentPage < section->pageCount)
+                                         ? section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage))
+                                         : std::nullopt;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (spoken) offset = spoken;
+#endif
     if (offset.has_value()) {
       entry.visibleTextOffset = *offset;
       entry.hasVisibleTextOffset = true;
     }
     cachedBookmarks.insert(cachedBookmarks.begin(), entry);
     bookmarkRemoved = false;
-    currentPageBookmarked = true;
+    currentPageBookmarked = currentPage == section->currentPage;
   }
 
   if (!BookmarkFile::save(epub->getPath(), cachedBookmarks)) {
@@ -3671,7 +3943,10 @@ void EpubReaderActivity::updateBookmarkFlag() {
     return;
   }
   const int pageCount = section->estimatedTotalPages();
-  const ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, section->currentPage, pageCount);
+  ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, section->currentPage, pageCount);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (narration) pageRange.locate(*section, section->currentPage);
+#endif
   currentPageBookmarked = std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(), [&](const BookmarkEntry& b) {
     return bookmarkMatchesProgress(b, currentSpineIndex, section->currentPage, pageCount, pageRange);
   });
@@ -3715,8 +3990,8 @@ int EpubReaderActivity::getProgressBasisPoints() const {
   return std::clamp(basisPoints, 0, 10000);
 }
 
-CrossPointPosition EpubReaderActivity::getCurrentPosition() const {
-  const int currentPage = section ? section->currentPage : nextPageNumber;
+CrossPointPosition EpubReaderActivity::getCurrentPosition(int pageHint) const {
+  const int currentPage = pageHint >= 0 ? pageHint : section ? section->currentPage : nextPageNumber;
   const int totalPages = section ? section->estimatedTotalPages() : cachedChapterTotalPageCount;
   std::optional<uint16_t> paragraphIndex;
   if (section && currentPage >= 0 && currentPage < section->pageCount) {

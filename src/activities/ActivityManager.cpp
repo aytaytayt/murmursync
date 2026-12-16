@@ -239,6 +239,9 @@ void ActivityManager::loop() {
           stackActivities.pop_back();
         }
       } else if (pendingAction == PendingAction::Push) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        if (currentActivity) currentActivity->onCovered();
+#endif
         // Move current activity to stack
         stackActivities.push_back(std::move(currentActivity));
         // The parent's header back rect must not route taps on the pushed

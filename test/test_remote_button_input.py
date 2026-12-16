@@ -424,6 +424,42 @@ void checkPowerClicks() {
   assert(input.powerSleepRequested() && input.wasPowerReleaseConsumed());
   assert(!input.powerSleepClick() && !input.wasPowerSingleClick());
   checkSleepDispatch(input, gpio);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  using Mode = MappedInputManager::BookPower;
+  input.beginPowerInput(false, false);
+  input.setBookPower(Mode::Start);
+  SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
+  frame(12000, true, true, false, 0);
+  frame(12060, false, false, true, 60);
+  assert(!input.powerSleepRequested() && !input.audiobookClick());
+  frame(12100, true, true, false, 0);
+  frame(12180, false, false, true, 80);
+  assert(input.audiobookClick() && !input.powerSleepRequested());
+  assert(!input.wasPowerSingleClick() && !input.wasReleased(MappedInputManager::Button::Power));
+  input.setBookPower(Mode::Playback);
+  frame(13000, true, true, false, 0);
+  frame(13050, false, false, true, 50);
+  frame(13551, false, false, false, 50);
+  assert(input.audiobookClick() && !input.powerSleepClick());
+  frame(13552, false, false, false, 50);
+  assert(!input.audiobookClick());
+  frame(14000, true, true, false, 0);
+  frame(14450, false, true, false, 450);
+  assert(input.powerSleepRequested() && !input.audiobookClick());
+  frame(14500, false, false, true, 500);
+  assert(input.wasPowerReleaseConsumed() && !input.audiobookClick());
+  SETTINGS.shortPwrBtn = CrossPointSettings::PWR_CONFIRM;
+  frame(15000, true, true, false, 0);
+  frame(15100, false, false, true, 100);
+  assert(!input.wasReleased(MappedInputManager::Button::Confirm));
+  input.resetHomeButtonInput();  // A different screen owns the next frame.
+  frame(15700, false, false, false, 100);
+  assert(!input.audiobookClick() && !input.usesBookPower());
+  SETTINGS.shortPwrBtn = CrossPointSettings::SLEEP;
+  frame(16000, true, true, false, 0);
+  frame(16030, false, true, false, 30);
+  assert(input.powerSleepRequested());
+#endif
 }
 
 int main() {
@@ -482,7 +518,7 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = directory / "remote_input.cpp"
     executable = directory / "remote_input"
     cpp.write_text("#include <initializer_list>\n" + harness)
-    for hook_flags in ([], ["-DCROSSPOINT_SERIAL_TEST_HOOKS"]):
+    for hook_flags in ([], ["-DCROSSPOINT_SERIAL_TEST_HOOKS"], ["-DFREEINK_DEVICE_METALIO_EINK4_PLUS=1"]):
         for touch in (0, 1):
             subprocess.run([
                 "c++", "-std=c++20", *hook_flags, f"-DFREEINK_CAP_TOUCH={touch}", "-I", str(directory),

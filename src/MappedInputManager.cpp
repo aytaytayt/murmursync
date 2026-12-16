@@ -38,9 +38,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::DigitalConfirmPowerHold &&
       gpio.wasReleased(HalGPIO::BTN_CONFIRM);
   // Shared keys are physically held before the SDK emits logical Power.
+  const auto sleepDelay = usesBookPower() ? PowerButtonInput::LONG_PRESS_MS : SETTINGS.getPowerButtonDuration();
   powerButtonInput.update(isPowerHeld(), powerReleased || sharedConfirmRelease,
-                          (powerHeld || powerReleased) ? gpio.getPowerButtonHeldTime() : 0,
-                          SETTINGS.getPowerButtonDuration());
+                          (powerHeld || powerReleased) ? gpio.getPowerButtonHeldTime() : 0, sleepDelay);
   const bool pagePressed =
       SETTINGS.vibration == CrossPointSettings::VIBRATION_TOUCH_PAGE && gpio.wasCapacitivePagePressed();
   HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, pagePressed, SETTINGS.hapticIntensity);
@@ -73,12 +73,22 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   }
   powerSleepFrame = false;
   powerSingleClickFrame = false;
-  const bool classifyPower =
-      CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
+  const bool classifyPower = usesBookPower() || (CrossPointSettings::hasPowerDoubleClick() &&
+                                                 SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bookClickFrame = false;
+#endif
   if (classifyPower && !gpio.isPressed(HalGPIO::BTN_DOWN) && !powerButtonInput.suppressesHold() &&
       !wasPowerReleaseConsumed()) {
-    const auto click = powerButtonClickInput.update(millis(), gpio.isPressed(HalGPIO::BTN_POWER),
-                                                    wasShortPowerReleased(), gpio.getPowerButtonHeldTime());
+    auto click = powerButtonClickInput.update(millis(), gpio.isPressed(HalGPIO::BTN_POWER), wasShortPowerReleased(),
+                                              gpio.getPowerButtonHeldTime());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (bookPower != BookPower::Off && click != PowerButtonClickInput::Click::None &&
+        (click == PowerButtonClickInput::Click::Double || bookPower == BookPower::Playback)) {
+      bookClickFrame = true;
+      click = PowerButtonClickInput::Click::None;
+    }
+#endif
     powerSingleClickFrame = click == PowerButtonClickInput::Click::Single;
     if (click != PowerButtonClickInput::Click::None) {
       const auto action = click == PowerButtonClickInput::Click::Double ? SETTINGS.doublePwrBtn : SETTINGS.shortPwrBtn;
@@ -474,6 +484,7 @@ bool MappedInputManager::wasLightPanelGesture() const { return wasTopEdgeDownSwi
 
 #if FREEINK_CAP_TOUCH
 bool MappedInputManager::wasPowerConfirmClick() const {
+  if (usesBookPower()) return false;
   if (!gpio.hasTouch() || SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
   if (CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE) return false;
   return wasShortPowerReleased();
@@ -501,6 +512,7 @@ bool MappedInputManager::wasPressed(const Button button) const {
 }
 
 bool MappedInputManager::wasReleased(const Button button) const {
+  if (button == Button::Power && usesBookPower()) return false;
   if (button == Button::Power && CrossPointSettings::hasPowerDoubleClick() &&
       SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE) {
     return false;  // Classified clicks are dispatched once through homeAction.
