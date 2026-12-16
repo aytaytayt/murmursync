@@ -4,51 +4,53 @@ import argparse
 from functools import reduce
 import hashlib
 from operator import xor
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent
-UPSTREAM = "https://github.com/crosspoint-reader/crosspoint-reader.git"
-REVISION = "ac4b53bf0c11d88a259e849bb05a0d73096ab9f7"
+# GitHub ZIPs omit submodules. Verify this fallback against the gitlink in every clone.
+ZIP_SDK = "54e6408b33e7374422c4a484d1d6b04ab279e851"
 ADF = "d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958"
 BOARD = "metalio_eink4_plus"
 SLOT_BYTES = 0x640000
 MIN_APP_BYTES = 64 * 1024
 
 
-def checkout(source):
-    def git(*args):
-        subprocess.run(["git", *args], cwd=source, check=True)
+def prepare_sdk():
+    sdk = ROOT / "freeink-sdk"
 
-    source.mkdir()
-    git("init", "-q")
-    git("remote", "add", "origin", UPSTREAM)
-    git("fetch", "--depth=1", "origin", REVISION)
-    git("checkout", "-q", "--detach", REVISION)
-    # The upstream tree pins the SDK and its nested submodules by commit.
-    git("submodule", "update", "--init", "--depth=1", "--recursive", "--jobs=4")
-    status = subprocess.check_output(["git", "submodule", "status", "--recursive"], cwd=source, text=True)
-    if not status or any(not line.startswith(" ") for line in status.splitlines()):
-        raise ValueError("Incomplete or mismatched SDK checkout")
-    print(status, flush=True)
-    git("apply", "--index", "--whitespace=error", str(ROOT / "readalong.patch"))
-    git("diff", "--cached", "--check")
+    def git(*args, cwd=ROOT):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+    if (ROOT / ".git").exists():
+        pin = git("rev-parse", ":freeink-sdk")
+        if pin != ZIP_SDK:
+            raise ValueError(f"Set ZIP_SDK in build.py to the merged FreeInk revision {pin}")
+        git("submodule", "update", "--init", "--depth=1", "--", "freeink-sdk")
+    else:
+        sdk.mkdir(exist_ok=True)
+        if not (sdk / ".git").exists():
+            if any(sdk.iterdir()):
+                raise ValueError("Use a fresh source ZIP or a Git clone with submodules")
+            git("init", "-q", cwd=sdk)
+        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+                          cwd=sdk, stdout=subprocess.DEVNULL).returncode:
+            url = git("config", "-f", ".gitmodules", "--get", "submodule.freeink-sdk.url")
+            git("fetch", "--depth=1", url, ZIP_SDK, cwd=sdk)
+            git("checkout", "--detach", ZIP_SDK, cwd=sdk)
+    if git("rev-parse", "HEAD", cwd=sdk) != ZIP_SDK:
+        raise ValueError("FreeInk revision mismatch. Extract the source ZIP into a fresh directory.")
+    git("submodule", "update", "--init", "--recursive", "--depth=1", cwd=sdk)
 
 
 def codecs(dest):
-    (dest / "include").mkdir(parents=True)
-    for line in (ROOT / "codecs.sha256").read_text(encoding="ascii").splitlines():
+    (dest / "include").mkdir(parents=True, exist_ok=True)
+    for line in (ROOT / "scripts/readalong-codecs.sha256").read_text(encoding="ascii").splitlines():
         digest, path = line.split()
-        url = f"https://raw.githubusercontent.com/espressif/esp-adf-libs/{ADF}/{path}"
-        print(f"Verifying {path}", flush=True)
-        with urlopen(url, timeout=90) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError(f"Unexpected SHA-256 for {path}")
         name = Path(path).name
         if name == "LICENSE":
             target = dest / (path.split("/")[0] + ".LICENSE")
@@ -56,8 +58,15 @@ def codecs(dest):
             target = dest / "include" / name
         else:
             target = dest / name
-        with target.open("xb") as output:
-            output.write(data)
+        if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+            continue
+        url = f"https://raw.githubusercontent.com/espressif/esp-adf-libs/{ADF}/{path}"
+        print(f"Verifying {path}", flush=True)
+        with urlopen(url, timeout=90) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"Unexpected SHA-256 for {path}")
+        target.write_bytes(data)
 
 
 def validate(image):
@@ -90,25 +99,27 @@ def validate(image):
         raise ValueError("Missing read-along features")
 
 
-def build(work, jobs):
-    source = work / "crosspoint"
-    checkout(source)
-    subprocess.run([sys.executable, ROOT / "tests/run.py", source], check=True)
-    subprocess.run([sys.executable, "test/test_remote_button_input.py"], cwd=source, check=True)
+def build(jobs):
+    prepare_sdk()
+    for test in ("test/readalong/run.py", "test/test_remote_button_input.py"):
+        subprocess.run([sys.executable, test], cwd=ROOT, check=True)
     if jobs is None:
         return
 
-    libraries = work / "codecs"
+    libraries = ROOT / ".build/codecs"
     codecs(libraries)
-    subprocess.run([sys.executable, "-m", "platformio", "run", "-e", BOARD, "-j", str(jobs)],
-                   cwd=source, check=True)
-    image = (source / ".pio/build" / BOARD / "firmware.bin").read_bytes()
+    # Local defaults can request an upload or redirect the image to another directory.
+    build_dir = ROOT / ".pio/build"
+    subprocess.run([sys.executable, "-m", "platformio", "run", "-e", BOARD,
+                    "-t", "buildprog", "-t", "size", "-j", str(jobs)],
+                   cwd=ROOT, env={**os.environ, "PLATFORMIO_BUILD_DIR": str(build_dir)}, check=True)
+    image = (build_dir / BOARD / "firmware.bin").read_bytes()
     validate(image)
     digest = hashlib.sha256(image).hexdigest()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     name = f"metalio-eink4-plus-readalong-{digest[:12]}.bin"
-    for notice in libraries.glob("*.LICENSE"):
+    for notice in (libraries / "esp_audio_codec.LICENSE", libraries / "esp_extractor.LICENSE"):
         shutil.copyfile(notice, dist / notice.name)
     (dist / name).write_bytes(image)
     (dist / (name + ".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
@@ -121,7 +132,7 @@ def build(work, jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--test-only", action="store_true", help="Fetch source and run host tests without PlatformIO")
+    parser.add_argument("--test-only", action="store_true", help="Run host tests without PlatformIO or audio libraries")
     parser.add_argument("-j", "--jobs", type=int, default=4, help="Parallel compiler jobs (default 4)")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.jobs < 1:
@@ -133,11 +144,8 @@ def main():
             parser.error("Activate your virtual environment and install requirements.txt")
         if platformio.__version__ != "6.2.0":
             parser.error("Use the PlatformIO version in requirements.txt")
-    cache = ROOT / ".build"
-    cache.mkdir(exist_ok=True)
     try:
-        with tempfile.TemporaryDirectory(dir=cache) as tmp:
-            build(Path(tmp), None if args.test_only else args.jobs)
+        build(None if args.test_only else args.jobs)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Build stopped: {exc}\n")
 

@@ -6,7 +6,7 @@ With a matching word index, pages follow the narration. A manual turn seeks to t
 
 ## Check your reader first
 
-This update is for an **existing, working CrossPoint installation** with **Settings → System → SD Card Firmware Update**. Confirm the exact model, chip and [partition layout](https://github.com/crosspoint-reader/crosspoint-reader/blob/ac4b53bf0c11d88a259e849bb05a0d73096ab9f7/partitions.csv) with your current firmware provider. The target has 16 MiB of flash and two 6.25 MiB application slots at `0x10000` and `0x650000`.
+This update is for an **existing, working CrossPoint installation** with **Settings → System → SD Card Firmware Update**. Confirm the exact model, chip and [partition layout](partitions.csv) with your current firmware provider. The target has 16 MiB of flash and two 6.25 MiB application slots at `0x10000` and `0x650000`.
 
 - Stop if the model, layout or recovery procedure is uncertain. This guide does not cover first installation from stock, other Metalio models or repartitioning.
 - Back up your books, settings and reader-specific data. Keep a known-good app image and recovery instructions for this exact reader. The SD updater writes to the other slot and can overwrite data left there by older software.
@@ -14,27 +14,23 @@ This update is for an **existing, working CrossPoint installation** with **Setti
 
 ## Build the update
 
-Use Ubuntu 24.04 on x86-64 Linux or Ubuntu under WSL 2. On Windows, run the commands in Ubuntu. Keep the source in the Linux home directory, for example `~/metalio-readalong`. Avoid building on a Windows-mounted drive.
-
-1. [Download the source ZIP](https://github.com/aytaytayt/metalio-readalong/archive/refs/heads/main.zip), extract it, and open a terminal in the folder containing `build.py`. You can also clone the repository.
-2. Install the build tools, create an isolated Python environment and run the build.
+Use Ubuntu 24.04 on x86-64 Linux or WSL 2. On Windows, open Ubuntu and work in your Linux home directory. Allow 20 GB for tools and build files.
 
 ```bash
 sudo apt update
 sudo apt install -y git build-essential python3-venv curl ca-certificates xz-utils libfreetype6 libcairo2
+git clone https://github.com/aytaytayt/metalio-readalong.git
+cd metalio-readalong
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python build.py
-```
-
-The first build downloads CrossPoint, its SDK, the audio libraries and the PlatformIO toolchain. Allow at least 20 GB of free space. The script runs host tests, compiles only the Plus target, and checks the image size, chip, board tag, segments, checksum, embedded hash and read-along markers. It never writes to a reader. If memory runs low, try `python build.py -j 2`.
-
-3. After a successful build, check the output using the filename and SHA-256 printed by the script.
-
-```bash
 (cd dist && sha256sum -c *.bin.sha256)
 ```
+
+You can also [download the source ZIP](https://github.com/aytaytayt/metalio-readalong/archive/refs/heads/main.zip). Replace the clone and `cd` steps by extracting it into a fresh directory and opening a terminal beside `build.py`. Git is still needed for the SDK.
+
+The build fetches the pinned FreeInk SDK and [audio libraries](scripts/readalong-codecs.sha256), runs host tests and compiles the Plus firmware from this folder. It checks the chip, board tag, size, segments, checksum, embedded hash and Readalong features. It never connects to a reader. If memory runs low, try `python build.py -j 2`.
 
 Use the **exact** `metalio-eink4-plus-readalong-<hash>.bin` from the successful run. A failed build can leave earlier files in `dist/`. The checksum checks file integrity. It cannot confirm that a device is compatible.
 
@@ -44,6 +40,8 @@ Use the **exact** `metalio-eink4-plus-readalong-<hash>.bin` from the successful 
 2. Open **Settings → System → SD Card Firmware Update**. Select the exact app filename and check the confirmation. Cancel if any check fails. Never substitute a full-flash dump, bootloader, partition table or factory image.
 3. Confirm once. Leave power and the card connected until the update and restart finish. The version string can match upstream. Open a [prepared book](BOOKS.md) and check that **Audiobook** appears in the reader menu.
 4. Start playback at low volume. Let two pages turn, turn back manually, pause, change the font and resume. Add a bookmark and reopen it after rotating the display. Check the words you hear against the page. Also try a normal EPUB without narration.
+
+This build checks the fork for online updates. While the fork has no published release, the reader reports no update. Use the SD card method above.
 
 **Recovery.** If the reader still boots, use the same SD menu with the known-good compatible app you saved. If it cannot boot, follow the recovery procedure supplied for your own model and firmware. Installing an upstream update can remove read-along support. Keep your original book files and backups.
 
@@ -58,24 +56,23 @@ Use the **exact** `metalio-eink4-plus-readalong-<hash>.bin` from the successful 
 
 ## Development
 
-The `main` branch contains the Metalio changes in the full [CrossPoint source](README.crosspoint.md). It is based on [the tested Plus revision](https://github.com/crosspoint-reader/crosspoint-reader/tree/ac4b53bf0c11d88a259e849bb05a0d73096ab9f7). Use `main` for Readalong. The `develop` branch is the upstream snapshot from when the fork was created.
+Use `main` for Readalong. In a clean clone, run `git pull --ff-only origin main` to get the latest fork changes. Activate your environment, refresh dependencies with `python -m pip install -r requirements.txt`, then run `python build.py`. Local edits in `src/`, `lib/` and the build configuration go straight into the build.
 
-For a repeatable SD update from a ZIP or clone, [build.py](build.py) fetches that base and its pinned SDK in a temporary directory, applies [readalong.patch](readalong.patch), and verifies the [Espressif downloads](codecs.sha256). This isolates the release build from local edits. PlatformIO keeps its package cache.
+Run `python build.py --test-only` for the [Readalong simulations](test/readalong) and remote button tests without downloading the audio libraries or installing PlatformIO. Host tests exercise timing, layout and controls. Check audio, Bluetooth, display refresh and SD installation on a real Plus. [GitHub Actions](.github/workflows/ci.yml) runs the same full build on changes to `main` and pull requests. The workflow publishes no firmware.
 
-### Editing the firmware
+### Merging CrossPoint changes
 
-Edit the source under `src/` or `lib/` as usual. The release builder only picks up your edits after you refresh the patch. From a Git clone on Linux or WSL, stage the intended firmware changes, including new files, and run the following from the repository root.
+Maintainers can merge the [CrossPoint Plus branch](https://github.com/crosspoint-reader/crosspoint-reader/tree/feat-metalio-eink4plus) into a working branch based on `main`. Add the upstream remote once.
 
 ```bash
-git diff --cached --binary --abbrev=7 ac4b53bf0c11d88a259e849bb05a0d73096ab9f7 -- lib src test platformio.ini > readalong.patch
-python build.py --test-only
+git remote add upstream https://github.com/crosspoint-reader/crosspoint-reader.git
+git fetch upstream
+git merge upstream/feat-metalio-eink4plus
 ```
 
-Review and commit `readalong.patch` alongside the matching source. The command covers the firmware paths currently modified by Readalong. Include any new firmware paths you introduce. Use [CrossPoint's optional development requirements](requirements-crosspoint.txt) only for additional upstream tooling.
+Resolve any conflicts and review the Readalong changes. If CrossPoint changed `freeink-sdk`, set `ZIP_SDK` in [build.py](build.py) to the revision shown by `git rev-parse :freeink-sdk`. The build checks that ZIP downloads and clones use the same SDK. Update [dependency notices](NOTICES.md) and run the full build before sharing the changes.
 
-Run `python3 build.py --test-only` with Git, Python 3.12 and g++ on Linux to check the patch and run the host simulations without PlatformIO. Tests generate their own sample data. They simulate storage, audio output and layout. They cannot verify a physical display, Bluetooth latency, audio decoding on the chip or the SD update itself.
-
-Before changing dependencies, review the patch against the new source, update hashes and notices, and retest the app size, SD installation, rollback and playback on the exact board. When reporting a problem, include the model, build revision and steps. Keep device dumps, serial numbers, Bluetooth addresses, personal files and books private.
+When reporting an issue, include the model, revision and steps. Keep device dumps, serial numbers, Bluetooth addresses and books private.
 
 ## Licence
 

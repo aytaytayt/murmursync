@@ -19,7 +19,11 @@
 #include "FirmwareFlasher.h"
 
 namespace {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr char latestReleaseUrl[] = "https://api.github.com/repos/aytaytayt/metalio-readalong/releases/latest";
+#else
 constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+#endif
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
@@ -63,6 +67,10 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
     return true;
   });
   if (!ok) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    // GitHub returns 404 until the fork publishes a release.
+    if (HttpDownloader::lastStatus() == 404) return NO_UPDATE;
+#endif
     LOG_ERR("OTA", "Release check fetch failed");
     return HTTP_ERROR;
   }

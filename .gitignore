@@ -41,9 +41,6 @@ flake.*
 # Build products, downloads and local Python environments
 /.build/
 /dist/
-/.venv/
-/.pio/
-__pycache__/
 *.py[cod]
 *.log
 *.bin
@@ -70,5 +67,4 @@ __pycache__/
 /backup*/
 /logs/
 /.crosspoint/
-.DS_Store
 Thumbs.db

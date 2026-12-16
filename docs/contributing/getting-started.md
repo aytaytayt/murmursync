@@ -1,6 +1,8 @@
 # Getting Started
 
-This guide helps you build and run CrossPoint locally.
+For **Metalio Readalong**, follow the [Plus build instructions](../../README.md#build-the-update). The fork uses Python 3.12 and `python build.py` to prepare audio libraries, run tests and compile the firmware.
+
+The instructions below describe upstream CrossPoint development.
 
 ## Prerequisites
 
@@ -77,14 +79,14 @@ dependency; they are not steps to repeat before each build.
 ## First-time toolchain setup
 
 Use the pioarduino Core revision installed by
-[CI](../../.github/workflows/ci.yml), together with the platform pinned in
+[CrossPoint CI](https://github.com/crosspoint-reader/crosspoint-reader/blob/1ba9ca2f70f12b910b11225a816d59416701f23f/.github/workflows/ci.yml), together with the platform pinned in
 `platformio.ini`. On Linux or macOS, install the core in the ignored local
 virtual environment:
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --upgrade 'https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.zip'
+python -m pip install --upgrade 'https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip'
 pio --version
 ```
 
@@ -99,8 +101,10 @@ nested core environment. Pin that core too before the first build, as CI does:
 ```sh
 python -m pip install uv
 pio pkg install -e default
-uv pip install --python ~/.platformio/penv/bin/python 'pioarduino==6.2.0'
+uv pip install --python ~/.platformio/penv/bin/python 'pioarduino==6.1.19'
 ```
+
+For the Metalio E-Ink4-Plus, use 6.2.0 in both commands.
 
 Replace `default` with the selected profile. The nested Python path above uses
 the default Linux/macOS PlatformIO directory; on Windows use

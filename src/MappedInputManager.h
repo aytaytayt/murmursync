@@ -163,7 +163,9 @@ class MappedInputManager {
     setBookPower(BookPower::Off);
 #endif
     homeButtonInput.reset();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
     shortcutButtonInput.reset();
+#endif
     deferredHomeAction = HomeButtonAction::Ignore;
   }
   bool wasMenuGesture() const;
@@ -218,9 +220,11 @@ class MappedInputManager {
 
   mutable RemoteButtonInput remoteInput;
   mutable HomeButtonInput homeButtonInput;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
   // Metalio E-Ink4-Plus side shortcut key (BOOT, read as BTN_CONFIRM).
   mutable HomeButtonInput shortcutButtonInput;
   mutable bool shortcutLongFired = false;
+#endif
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
