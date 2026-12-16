@@ -28,8 +28,8 @@ You need an EPUB, a recording of the same edition and a list of word start times
 
 | File on the reader | What it contains |
 | --- | --- |
-| `Book.epub` | The text you read |
-| `Book.m4b` | The audiobook you hear |
+| `Book.epub` | Text |
+| `Book.m4b` | Audiobook |
 | `Book.words.idx` | The word index that keeps them in sync |
 
 ### Start listening
