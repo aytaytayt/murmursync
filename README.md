@@ -10,31 +10,41 @@ This update is for an **existing, working CrossPoint installation** with **Setti
 
 - Stop if the model, layout or recovery procedure is uncertain. This guide does not cover first installation from stock, other Metalio models or repartitioning.
 - Back up your books, settings and reader-specific data. Keep a known-good app image and recovery instructions for this exact reader. The SD updater writes to the other slot and can overwrite data left there by older software.
-- This repository supplies source. Build your own update locally. [Dependency and redistribution notes](NOTICES.md) explain why compiled firmware is excluded.
+- This fork distributes [source only](NOTICES.md). A standard CrossPoint Metalio E-Ink 4 image targets a different chip. Use the Plus build below.
 
 ## Build the update
 
-Use Ubuntu 24.04 on x86-64 Linux or WSL 2. On Windows, open Ubuntu and work in your Linux home directory. Allow 20 GB for tools and build files.
+### In your browser
+
+You can build the **6.5 MB** SD update in your own GitHub Codespace. This works from Windows, macOS or Linux without installing a compiler.
+
+1. [Open Metalio Readalong in GitHub Codespaces](https://codespaces.new/aytaytayt/metalio-readalong). Sign in, create a codespace on `main` and wait for setup to finish.
+2. In the terminal, run `python build.py`. The first build downloads the tools and can take several minutes.
+3. After **SD update ready** appears, open `dist` in the file explorer. Right-click the exact `metalio-eink4-plus-readalong-<hash>.bin` it printed and choose **Download**. Keep the printed SHA-256 to verify your copy.
+4. [Delete the codespace](https://github.com/codespaces) after downloading your file if you no longer need it. [GitHub usage limits and charges](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces) can apply. Keep books and backups on your computer.
+
+### On your computer
+
+On x86-64 Ubuntu 24.04 or Ubuntu under WSL 2, work in your Linux home directory. PlatformIO's tools and caches used about 11 GB on our test system. Allow extra space for the source, downloads and build files.
 
 ```bash
 sudo apt update
-sudo apt install -y git build-essential python3-venv curl ca-certificates xz-utils libfreetype6 libcairo2
-git clone https://github.com/aytaytayt/metalio-readalong.git
+sudo apt install -y git build-essential python3-venv curl ca-certificates xz-utils
+git clone --depth 1 https://github.com/aytaytayt/metalio-readalong.git
 cd metalio-readalong
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python build.py
-(cd dist && sha256sum -c *.bin.sha256)
 ```
 
-You can also [download the source ZIP](https://github.com/aytaytayt/metalio-readalong/archive/refs/heads/main.zip). Replace the clone and `cd` steps by extracting it into a fresh directory and opening a terminal beside `build.py`. Git is still needed for the SDK.
+A [source ZIP](https://github.com/aytaytayt/metalio-readalong/archive/refs/heads/main.zip) also works. Instead of cloning, extract it into a fresh directory and open a terminal beside `build.py`. Git is still needed for the SDK.
 
-The build fetches the pinned FreeInk SDK and [audio libraries](scripts/readalong-codecs.sha256), runs host tests and compiles the Plus firmware from this folder. It checks the chip, board tag, size, segments, checksum, embedded hash and Readalong features. It never connects to a reader. If memory runs low, try `python build.py -j 2`.
-
-Use the **exact** `metalio-eink4-plus-readalong-<hash>.bin` from the successful run. A failed build can leave earlier files in `dist/`. The checksum checks file integrity. It cannot confirm that a device is compatible.
+Both routes run the same tests and check the size, chip, board tag, segments, checksum, embedded hash and Readalong features. The script never connects to a reader. If memory runs low, try `python build.py -j 2`. Use only the file printed by a successful run. Older files can remain in `dist`.
 
 ## Install from the SD card
+
+Check the file against the printed SHA-256. Run `Get-FileHash` in PowerShell, `shasum -a 256` on macOS or `sha256sum` on Linux followed by the filename. Stop if the hashes differ.
 
 1. Charge the reader and keep power stable. Copy the verified `.bin` to the root of its SD card. In WSL, run `explorer.exe dist` to open the output folder in Windows. Safely eject the card and put it in the reader.
 2. Open **Settings → System → SD Card Firmware Update**. Select the exact app filename and check the confirmation. Cancel if any check fails. Never substitute a full-flash dump, bootloader, partition table or factory image.
@@ -56,13 +66,20 @@ This build checks the fork for online updates. While the fork has no published r
 
 ## Development
 
-Use `main` for Readalong. In a clean clone, run `git pull --ff-only origin main` to get the latest fork changes. Activate your environment, refresh dependencies with `python -m pip install -r requirements.txt`, then run `python build.py`. Local edits in `src/`, `lib/` and the build configuration go straight into the build.
+Use `main` for Readalong. In a clean clone, run `git pull --ff-only origin main` to update it. With the Python environment above active, you can also use the [CrossPoint Plus](https://github.com/crosspoint-reader/crosspoint-reader/tree/feat-metalio-eink4plus) target directly.
+
+```bash
+git submodule update --init --recursive --depth 1
+pio run -e metalio_eink4_plus
+```
+
+PlatformIO prepares the [verified audio libraries](scripts/readalong-codecs.sha256) for the Plus and writes `.pio/build/metalio_eink4_plus/firmware.bin`. Plain `pio run` selects CrossPoint's default board. Use `python build.py` for a checked SD update in `dist`.
 
 Run `python build.py --test-only` for the [Readalong simulations](test/readalong) and remote button tests without downloading the audio libraries or installing PlatformIO. Host tests exercise timing, layout and controls. Check audio, Bluetooth, display refresh and SD installation on a real Plus. [GitHub Actions](.github/workflows/ci.yml) runs the same full build on changes to `main` and pull requests. The workflow publishes no firmware.
 
 ### Merging CrossPoint changes
 
-Maintainers can merge the [CrossPoint Plus branch](https://github.com/crosspoint-reader/crosspoint-reader/tree/feat-metalio-eink4plus) into a working branch based on `main`. Add the upstream remote once.
+Use a full clone for merging the [CrossPoint Plus branch](https://github.com/crosspoint-reader/crosspoint-reader/tree/feat-metalio-eink4plus). If you cloned with `--depth 1`, run `git fetch --unshallow origin` first. Work on a branch based on `main` and add the upstream remote once.
 
 ```bash
 git remote add upstream https://github.com/crosspoint-reader/crosspoint-reader.git

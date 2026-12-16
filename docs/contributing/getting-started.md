@@ -1,6 +1,6 @@
 # Getting Started
 
-For **Metalio Readalong**, follow the [Plus build instructions](../../README.md#build-the-update). The fork uses Python 3.12 and `python build.py` to prepare audio libraries, run tests and compile the firmware.
+For **Metalio Readalong**, follow the [Plus build instructions](../../README.md#build-the-update). The fork uses Python 3.12 and PlatformIO 6.2.0. Run `python build.py` for a checked SD update or use the [Plus PlatformIO target](../../README.md#development) for development.
 
 The instructions below describe upstream CrossPoint development.
 

@@ -9,12 +9,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent
 # GitHub ZIPs omit submodules. Verify this fallback against the gitlink in every clone.
 ZIP_SDK = "54e6408b33e7374422c4a484d1d6b04ab279e851"
-ADF = "d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958"
 BOARD = "metalio_eink4_plus"
 SLOT_BYTES = 0x640000
 MIN_APP_BYTES = 64 * 1024
@@ -45,28 +43,6 @@ def prepare_sdk():
     if git("rev-parse", "HEAD", cwd=sdk) != ZIP_SDK:
         raise ValueError("FreeInk revision mismatch. Extract the source ZIP into a fresh directory.")
     git("submodule", "update", "--init", "--recursive", "--depth=1", cwd=sdk)
-
-
-def codecs(dest):
-    (dest / "include").mkdir(parents=True, exist_ok=True)
-    for line in (ROOT / "scripts/readalong-codecs.sha256").read_text(encoding="ascii").splitlines():
-        digest, path = line.split()
-        name = Path(path).name
-        if name == "LICENSE":
-            target = dest / (path.split("/")[0] + ".LICENSE")
-        elif name.endswith(".h"):
-            target = dest / "include" / name
-        else:
-            target = dest / name
-        if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == digest:
-            continue
-        url = f"https://raw.githubusercontent.com/espressif/esp-adf-libs/{ADF}/{path}"
-        print(f"Verifying {path}", flush=True)
-        with urlopen(url, timeout=90) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError(f"Unexpected SHA-256 for {path}")
-        target.write_bytes(data)
 
 
 def validate(image):
@@ -106,8 +82,6 @@ def build(jobs):
     if jobs is None:
         return
 
-    libraries = ROOT / ".build/codecs"
-    codecs(libraries)
     # Local defaults can request an upload or redirect the image to another directory.
     build_dir = ROOT / ".pio/build"
     subprocess.run([sys.executable, "-m", "platformio", "run", "-e", BOARD,
@@ -119,13 +93,14 @@ def build(jobs):
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     name = f"metalio-eink4-plus-readalong-{digest[:12]}.bin"
+    libraries = ROOT / ".build/codecs"
     for notice in (libraries / "esp_audio_codec.LICENSE", libraries / "esp_extractor.LICENSE"):
         shutil.copyfile(notice, dist / notice.name)
     (dist / name).write_bytes(image)
     (dist / (name + ".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
     if (dist / name).read_bytes() != image:
         raise OSError("Unable to verify saved firmware")
-    print(f"\nSD update built locally: {dist / name}")
+    print(f"\nSD update ready: {dist / name}")
     print(f"{len(image):,} bytes, {SLOT_BYTES - len(image):,} bytes free in the app slot")
     print(f"SHA-256 {digest}")
 
