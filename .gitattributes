@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# A context line in a unified diff can contain just the context marker.
+*.patch text eol=lf -whitespace

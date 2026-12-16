@@ -1,0 +1,17 @@
+# Source and dependency notices
+
+This is an unofficial modification. No endorsement by CrossPoint, FreeInk, Metalio, Espressif or headphone manufacturers is implied.
+
+The original contributions to Metalio Readalong are available under the [MIT licence](LICENSE). The upstream code and dependencies retain their own licences.
+
+- [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader/tree/ac4b53bf0c11d88a259e849bb05a0d73096ab9f7) provides the original source used by the patch. Its [MIT copyright and permission notice](licenses/CrossPoint-MIT.txt) is preserved. The patch adds narration, timing and audio controls and changes the Plus build settings. Upstream dependencies retain their own terms.
+- The build retrieves [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk/tree/63b438ffe95b1df7b5328d13d52c741e65b48347) with the submodules recorded by CrossPoint.
+- The build retrieves unmodified headers and ESP32-S31 archives from [Espressif esp-adf-libs](https://github.com/espressif/esp-adf-libs/tree/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958). The [audio codec licence](https://github.com/espressif/esp-adf-libs/blob/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958/esp_audio_codec/LICENSE) and [extractor licence](https://github.com/espressif/esp-adf-libs/blob/d98cd582f0b7dc2b8fb187f898ad98c8dcb5f958/esp_extractor/LICENSE) restrict use to Espressif products. The build copies both notices to the local output directory.
+
+## Local builds
+
+This repository contains a patch and host tools. It excludes compiled firmware, codec archives, fonts, books and device backups.
+
+[CrossPoint's firmware notices](https://github.com/crosspoint-reader/crosspoint-reader/blob/ac4b53bf0c11d88a259e849bb05a0d73096ab9f7/licenses/README.md) describe the combined firmware as GPLv3 and identify outstanding questions for some dependencies. The added audio libraries have separate product restrictions. Compatibility for distributing the combined binary has not been established. The output is intended for a local build for your own compatible device.
+
+Before distributing any compiled image, resolve those terms, review the [GPLv3 conditions](https://www.gnu.org/licenses/gpl-3.0.html), and arrange all required notices and corresponding source for the exact build. The two downloaded licence files alone do not cover the complete firmware.

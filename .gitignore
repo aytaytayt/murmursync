@@ -1,0 +1,34 @@
+# Build products, downloads and local Python environments
+/.build/
+/dist/
+/.venv/
+/.pio/
+__pycache__/
+*.py[cod]
+*.log
+*.bin
+*.elf
+*.map
+*.a
+*.zip
+.env
+.env.*
+*.pem
+*.key
+
+# Books, fonts, personal settings and reader dumps
+*.epub
+*.m4b
+*.mp3
+*.pcm
+*.timings
+*.idx
+*.ttf
+*.otf
+*.woff*
+/books/
+/backup*/
+/logs/
+/.crosspoint/
+.DS_Store
+Thumbs.db
