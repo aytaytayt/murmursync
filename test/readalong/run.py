@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -69,8 +70,17 @@ def image_checks():
 def fixtures(work):
     media = work / "fixtures"
     media.mkdir()
-    (media / "audio.timings").write_text("0\n9055\n16570\n26240\n35145\n43905\n54595\n62970\n71725\n80585\n")
+    write_book(media / "audio.epub", ["<p>One</p>"] * 10)
+    (media / "audio.words.timings").write_text("0\n9055\n16570\n26240\n35145\n43905\n54595\n62970\n71725\n80585\n")
     (media / "audio.pcm").write_bytes((bytes(range(256)) * 11249)[:1439760 * 2])
+    word_index.process(media / "audio.epub")
+    for ext in ("mp3", "m4b"):
+        short = media / f"short-{ext}.epub"
+        write_book(short, ["<p>One</p>", "<p>Two</p>"])
+        short.with_suffix("." + ext).write_bytes(bytes(range(256)) * 2)
+        short.with_suffix(".words.timings").write_text("0\n25\n")
+        with patch.object(word_index, "probe", return_value=(44, [])):
+            word_index.process(short)
 
     # Force word offsets at 0, 14, 22 and 38, plus a long chapter for the partial layout test.
     epub = media / "story.epub"
@@ -86,7 +96,6 @@ def fixtures(work):
     info["format"]["format_name"] = "mov,mp4,m4a,3gp,3g2,mj2"
     with patch.object(subprocess, "check_output", return_value=json.dumps(info)):
         assert word_index.probe(audio) == (120000, [])
-    epub.with_suffix(".timings").write_text("0\n100000\n")
     words = epub.with_suffix(".words.timings")
     starts = [250, 3000, 5500, 6660] + [7500 + 280 * i for i in range(320)]
     starts += [100250, 101000, 105000, 111000, 118330]
@@ -94,21 +103,31 @@ def fixtures(work):
     words.write_text(cues)
     # Stub the audio metadata only. The C++ reader consumes the actual generated MWI1 data.
     with patch.object(word_index, "probe", return_value=(120000, [])):
-        word_index.process(epub)
-        word_index.process(epub, check=True)
-        with patch.object(word_index, "probe", return_value=(120000, [{"start_time": "0", "end_time": "120"}])):
-            expect_error("chapter boundaries", lambda: word_index.process(epub))
+        inferred = word_index.encode(epub)
+        assert struct.unpack_from("<I", inferred, 16)[0] == 0
+        assert struct.unpack_from("<I", inferred, 32)[0] == 100250 * 16
+        with patch.object(word_index, "probe", return_value=(120000, [0, 100251])):
+            expect_error("Audio chapter 2", lambda: word_index.process(epub))
+        words.write_text(cues.rsplit("\n", 2)[0])
+        expect_error("Too few", lambda: word_index.process(epub))
         words.write_text(cues + "118330\n")
         expect_error("strictly increasing", lambda: word_index.process(epub))
         words.write_text(cues + "119000\n")
         expect_error("words and", lambda: word_index.process(epub))
+        words.write_text(cues + "120000\n")
+        expect_error("outside playback range", lambda: word_index.process(epub))
         words.write_text(cues)
+        word_index.process(epub)
+        word_index.process(epub, check=True)
         original = audio.read_bytes()
         audio.write_bytes(original + b"x")
         expect_error("Stale index", lambda: word_index.process(epub, check=True))
         expect_error("--force", lambda: word_index.process(epub))
         audio.write_bytes(original)
         word_index.process(epub, check=True)
+        with patch.object(word_index, "probe", return_value=(120000, [0, 100000])):
+            word_index.process(epub, force=True)
+            assert struct.unpack_from("<I", epub.with_suffix(".words.idx").read_bytes(), 32)[0] == 100000 * 16
 
         other = media / "extra.epub"
         with ZipFile(other, "w") as book:
@@ -137,10 +156,8 @@ def run(source, work):
               f"-I{TESTS / 'stubs'}", f"-I{work}", f"-I{reader}", f"-I{hal}", f"-I{board}"]
     for unit in (reader / "Narration.cpp", hal / "HalBookAudio.cpp"):
         subprocess.run([*common, "-c", unit], check=True, cwd=work)
-    for name in ("timing", "playback", "refresh", "words"):
-        command = [*common, TESTS / f"{name}.cpp", "-o", work / name]
-        if name != "timing":
-            command.extend(["Narration.o", "HalBookAudio.o"])
+    for name in ("playback", "refresh", "words"):
+        command = [*common, TESTS / f"{name}.cpp", "Narration.o", "HalBookAudio.o", "-o", work / name]
         if name == "words":
             command.append("-fno-access-control")
         subprocess.run(command, check=True, cwd=work)

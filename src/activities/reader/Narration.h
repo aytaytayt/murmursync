@@ -8,7 +8,6 @@
 
 #include <utility>
 
-#include "NarrationClock.h"
 #include "WordTimings.h"
 
 class OptionPopup;
@@ -33,8 +32,7 @@ class Narration {
   // Reports what the listener has reached. Needs the render lock: it can open a dialog.
   enum class Step { Continue, Page, Next, Loading, Stopped };
   Step stream(int spine);
-  bool indexed() const { return words.enabled(); }
-  bool holdForPage(int spine);
+  void holdForPage(int spine);
   int resumeSpine(int displayed) const;
   bool takeReposition() { return std::exchange(reposition, false); }
   struct Word {
@@ -55,6 +53,7 @@ class Narration {
   void begin(bool headphones, bool pairOnly = false);
   void play();
   void progress(StrId message);
+  bool selectChapter(int spine);
   bool seek(int spine);
   bool openAtFrame();
   uint32_t submitted() const { return frame - output.queued(); }
@@ -62,7 +61,6 @@ class Narration {
   enum class Feed { More, Seeking, Ended, Failed };
 
   OptionPopup& popup;
-  NarrationClock clock;
   WordTimings words;
   std::optional<uint32_t> nextCue;
   bool positioned = false;

@@ -374,10 +374,11 @@ bool EpubReaderActivity::loadBook() {
   }
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if (Storage.exists((bookPath.substr(0, bookPath.rfind('.')) + ".timings").c_str())) {
+  hasWordIndex = Storage.exists((bookPath.substr(0, bookPath.rfind('.')) + ".words.idx").c_str());
+  if (hasWordIndex) {
     narration = makeUniqueNoThrow<Narration>(readerDialog);
     if (narration && !narration->load(bookPath, epub->getCachePath(), epub->getSpineItemsCount())) narration.reset();
-    if (narration && narration->indexed() && !isAtEndOfBook()) {
+    if (narration && !isAtEndOfBook()) {
       currentSpineIndex = narration->resumeSpine(currentSpineIndex);
       pendingOffsetJump = narration->spokenOffset(currentSpineIndex);
     }
@@ -823,10 +824,6 @@ void EpubReaderActivity::openClippings() {
 // page, or once more when a partial layout has produced the following page.
 void EpubReaderActivity::syncNarrationPage() {
   if (!narration || !section || isAtEndOfBook()) return;
-  if (!narration->indexed()) {
-    narrationManual = false;
-    return;
-  }
   if (!narrationManual && narration->takeReposition()) {
     const int spine = narration->resumeSpine(currentSpineIndex);
     if (const auto offset = narration->spokenOffset(spine)) {
@@ -864,7 +861,8 @@ void EpubReaderActivity::syncNarrationPage() {
 }
 
 void EpubReaderActivity::manualNarrationTurn() {
-  if (!narration || !narration->holdForPage(currentSpineIndex)) return;
+  if (!narration) return;
+  narration->holdForPage(currentSpineIndex);
   if (pendingSpokenBookmark && pendingSpokenBookmark->spine != currentSpineIndex) pendingSpokenBookmark.reset();
   narrationManual = true;
   syncNarrationPage();
@@ -873,7 +871,7 @@ void EpubReaderActivity::manualNarrationTurn() {
 
 void EpubReaderActivity::loop() {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if (narration && (narration->indexed() || narrationManual)) {
+  if (narration) {
     RenderLock lock(RenderLock::Mode::Try);
     if (lock.ownsLock()) {
       syncNarrationPage();
@@ -981,7 +979,7 @@ void EpubReaderActivity::loop() {
   if (atEndOfBook) {
     pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    if (narration) pendingReadFolderMove = false;  // Keep the recording and book together.
+    if (hasWordIndex) pendingReadFolderMove = false;  // Keep the files together even if audio failed to load.
 #endif
   } else {
     pendingReadFolderMove = false;
@@ -2215,7 +2213,7 @@ void EpubReaderActivity::renderBook() {
   // following page's offset even then, so include it in the foreground build.
   int layoutTarget = section->currentPage;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  if (narration && narration->indexed()) ++layoutTarget;
+  if (narration) ++layoutTarget;
 #endif
   if ((section->isPartial() || section->isBuilding()) && layoutTarget >= static_cast<int>(section->pageCount) &&
       !makeRoomForChapterBuild()) {

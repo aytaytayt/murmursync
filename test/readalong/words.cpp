@@ -10,14 +10,14 @@
 #include "layout.h"
 
 static int allocations = 0;
-static bool oom = false;
+static int failAt = -1;
 void HalMemory::PsramDeleter::operator()(uint8_t* p) const {
   --allocations;
   delete[] p;
 }
 HalMemory::PsramBuffer HalMemory::allocatePsram(size_t bytes) {
   assert(bytes <= 67584);
-  if (oom) return {};
+  if (allocations == failAt) return {};
   ++allocations;
   return PsramBuffer(new uint8_t[bytes]);
 }
@@ -63,7 +63,10 @@ int main() {
   HalBookDecoder::length = 120000u * 16;
   {
     Narration n(popup);
-    assert(n.load(base + ".epub", cache, 2) && n.indexed());
+    assert(n.load(base + ".epub", cache, 2));
+    assert(!n.words.contains(-1) && !n.words.contains(2));
+    assert(n.words.start(0) == 0 && n.words.start(1) == 100000 * 16);
+    assert(n.words.spineFor(n.words.start(1) - 1) == 0 && n.words.spineFor(n.words.start(1)) == 1);
     assert(!n.spokenOffset(0));
     n.setPage(0, 0, 22, false);
     speaker(n, 0);
@@ -127,7 +130,7 @@ int main() {
   {
     Narration n(popup);
     assert(n.load(base + ".epub", cache, 2));
-    const uint32_t join = n.clock.start(1);
+    const uint32_t join = n.words.start(1);
     n.frame = join - 200 * 16;
     speaker(n, 0);
     // A repaint spans a chapter boundary. No stream() call updates the displayed chapter.
@@ -156,25 +159,54 @@ int main() {
     Narration n(popup);
     assert(n.load(base + ".epub", cache, 2) && n.spokenOffset(1) == 24);
   }
-  {
-    oom = true;
+  for (int i : {0, 1}) {
+    failAt = i;
     Narration n(popup);
-    assert(n.load(base + ".epub", cache, 2) && !n.indexed());
-    oom = false;
-    assert(logErrors == 2);
+    assert(!n.load(base + ".epub", cache, 2));
+    failAt = -1;
+    assert(!allocations && logErrors == 2 + i);
   }
   assert(!allocations && !workerEntry);
   {
     Narration n(popup);
-    assert(n.load(base + ".epub", cache, 2) && n.indexed());
+    assert(n.load(base + ".epub", cache, 2));
     for (int i = 0; i < 2; ++i) {
       n.setPage(i, 0, {}, true);
-      assert(n.indexed() && n.spokenOffset(i) == 0);
+      assert(n.spokenOffset(i) == 0);
     }
   }
   assert(!allocations && !workerEntry);
   layout::verify(base + ".epub", cache);
+  {
+    // A failed chapter read must not resume the previous chapter or play overwritten cues.
+    const auto index = base + ".words.idx";
+    Narration paused(popup);
+    assert(paused.load(base + ".epub", cache, 2));
+    paused.jump(0, 0);
+    Narration playing(popup);
+    assert(playing.load(base + ".epub", cache, 2));
+    playing.jump(0, 0);
+    speaker(playing, 0);
+    std::filesystem::resize_file(index, std::filesystem::file_size(index) - 1);
+    assert(playing.stream(1) == Step::Stopped && !playing.active() && popup.isActive());
+    assert(!playing.words.select(0));
+    popup.dismiss();
+    paused.holdForPage(1);
+    paused.setPage(1, 0, {}, true);
+    assert(paused.resumeSpine(1) == 1 && !paused.spokenWord());
+    paused.menu(1);
+    popup.choose(0);
+    nowMs += 700;
+    paused.poll(1);
+    Serial1.input = "SET MODE 1\r\n";
+    paused.poll(1);
+    assert(!paused.active() && popup.isActive());
+    Narration n(popup);
+    assert(!n.load(base + ".epub", cache, 2));
+    std::filesystem::remove(index);
+    assert(!n.load(base + ".epub", cache, 2));
+  }
   assert(!allocations && !workerEntry);
   std::cout << "Word page turn, early pause, manual jump, reflow, reopen, EOF seek, checkpoint retry and PSRAM "
-               "fallback passed.\n";
+               "failure checks passed.\n";
 }

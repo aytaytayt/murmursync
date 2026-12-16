@@ -1,31 +1,21 @@
 # Prepare a narrated book
 
-Start with a DRM-free EPUB and a single recording of the same edition. Keep these files in the same folder with exactly matching names. Use a book you have permission to use.
+You need **one timing file** on your computer. The reader uses the index generated from it. Use a DRM-free EPUB and a recording of the same edition that you have permission to use.
 
 | File | Purpose | Copy to reader |
 | --- | --- | --- |
 | `Book.epub` | Text | Yes |
 | `Book.m4b` | AAC-LC recording | Yes |
-| `Book.timings` | One chapter start per EPUB spine entry | Yes |
-| `Book.words.timings` | One start per spoken word, supplied by you | No |
-| `Book.words.idx` | Word index generated on your computer | Yes for word sync |
+| `Book.words.timings` | One start time per spoken word | No |
+| `Book.words.idx` | Generated word index | Yes |
 
-For chapter timing alone you need only the first three files. You may replace the M4B with an MP3 (constant or variable bitrate) or a headerless signed 16-bit little-endian mono PCM file at 16 kHz. Keep only one recording per book. Compressed tracks must be mono or stereo at 8–48 kHz, under 4 GiB and shorter than 74 h 33 min 55 s. Long MP3 seeks may take time.
+Keep the files together with matching names. You may replace the M4B with an MP3 or raw PCM recording. Use only one recording.
 
-## Make the timestamp files
+## Prepare the word times
 
-Both timestamp files are plain ASCII text. Each line is one **absolute start time in whole milliseconds** from the start of the entire recording. Values must increase strictly. Omit headers, labels, blank lines and the end time.
+Write one absolute start time per line in `Book.words.timings`, in whole milliseconds from the beginning of the recording. Use ASCII digits in strictly increasing order. Leave out headers, labels, blank lines and the end time. Keep counting across chapters.
 
-For example, consider two EPUB spine entries containing exactly `One blue bird.` and `It flew.` with the second chapter starting at 4 seconds. The EPUB spine is the list of content documents in reading order. A cover or introduction in that list counts as an entry.
-
-**Book.timings**
-
-```text
-0
-4000
-```
-
-**Book.words.timings**
+For example, if the EPUB contains “One blue bird.” followed by “It flew.” in the next chapter, the file might contain these five lines.
 
 ```text
 250
@@ -35,28 +25,36 @@ For example, consider two EPUB spine entries containing exactly `One blue bird.`
 4900
 ```
 
-The first chapter must start at zero. Include at most 512 entries in 8 KiB. Chapter mode follows this file even if the M4B has its own chapter metadata.
+The first word starts 250 ms into the recording. The generator uses the EPUB's reading order to assign the first three times to one section and the last two to the next. It keeps matching embedded audio chapter starts, including any pause before the words. Without matching chapters, the first section starts at zero and each later section starts at its first word.
 
-## Generate a word index
+## Generate and check the index
 
-Use Python 3.10 or later and FFmpeg's `ffprobe` on your PATH. On Ubuntu, run `sudo apt install ffmpeg`. The script uses only Python's standard library. Run these commands in the repository folder, substituting the path to your EPUB.
+Use Python 3.10 or later. For M4B or MP3, install FFmpeg so that `ffprobe` is on your PATH. On Ubuntu, run `sudo apt install ffmpeg`. From the repository folder, substitute your EPUB path in both commands.
 
 ```bash
 python3 word_index.py "/path/to/Book.epub"
 python3 word_index.py --check "/path/to/Book.epub"
 ```
 
-The generator requires the EPUB, M4B and both timestamp files. It checks the recording format, duration, chapter boundaries when present, and the number and order of cues. It does not transcribe speech or infer which word is spoken. Equal word counts cannot establish that the recording and text match.
+The first command creates `Book.words.idx` beside the EPUB. The second checks it without writing. Copy the **EPUB, recording and index** to the same folder on the reader. Keep the source timings on your computer.
 
-- Use simple text-based XHTML with one narrated chapter per spine entry. Every entry needs 1–4,096 words and at most 65,535 Unicode code points, including whitespace. Include spoken headings. Avoid silent covers, hidden text, generated content and complex styling.
-- The [tokenizer](word_index.py) counts runs of letters and digits, including internal apostrophes and hyphens. Decimal and grouped numbers such as `3.14` count as one. The tool counts source whitespace and joins inline text. Preserve whitespace between adjacent words, including at paragraph boundaries.
-- The tool refuses to replace a differing index by default. After backing up the old file, use `python3 word_index.py --force "/path/to/Book.epub"` to rebuild. Regenerate after changing the text, recording or timestamps. Keep the originals on your computer.
-- Copy the four reader files together and open the EPUB. If you replace an edition, use a new filename to avoid an old resume position. Clearing that book's cache also removes its saved playback position.
+**Upgrading an existing book.** Matching word indexes, saved positions and bookmarks still work. This firmware ignores `Book.timings` and has no chapter-only mode. Keep the old file if you still use older firmware. For a book that only had chapter times, supply word times and generate the index first.
+
+`--check` compares the index byte for byte with what the generator would produce today. An older index with custom chapter pauses can show as stale if the recording has no matching chapter markers. You can keep that working index if the book and recording are unchanged.
+
+## Check the inputs
+
+- Use simple XHTML with 1–512 entries in the EPUB spine, the list of documents in reading order. Each entry needs 1–4,096 words and at most 65,535 Unicode code points including whitespace. Include spoken headings. Avoid silent covers, hidden text, generated content and complex styling.
+- The [generator](word_index.py) counts letters and digits with internal apostrophes or hyphens. Numbers like `3.14` count as one word. Leave whitespace between adjacent words, including at paragraph boundaries. The tool checks counts and timing order. It cannot transcribe or detect every mismatch between text and speech.
+- Compressed audio must be mono or stereo at 8–48 kHz, under 4 GiB and shorter than 74 h 33 min 55 s. MP3 seeks can take time. Raw `.pcm` must be headerless signed 16-bit little-endian mono at 16 kHz. If the audio has one chapter per spine entry, its starts must agree with the word times.
+- After changing the text, audio or times, back up the index and rebuild with `python3 word_index.py --force "/path/to/Book.epub"`. Use a new filename for a different edition to avoid restoring an old position. Clearing the book cache removes saved playback progress.
 
 ## Check playback
 
-With an index, an automatic turn starts about 0.44 seconds early to allow the panel to refresh. Actual panel and headphone delays vary. A manual turn selects the first word starting on the page and keeps paused audio paused. When changing font, margins or orientation, pause first and resume after reflow. Only page changes refresh the text.
+Open **Audiobook** in the reader menu. Let two pages turn, turn back manually and listen for the first word on that page. Within a section, automatic turns start about 0.44 seconds early to allow for display refresh. The next section opens at its indexed start. Headphone and panel delays vary. Only page changes refresh the text.
 
-If **Audiobook** is missing, check the firmware, names, chapter count, timing file and audio format. If only chapters follow, confirm you used M4B and copied the new `.words.idx`. To verify the card, copy its four book files to a temporary folder on your computer. Put the original `Book.words.timings` in that folder too, then run `--check` on the copied EPUB. Missing, invalid or mismatched indexes and insufficient memory can cause chapter fallback.
+Pause, save a bookmark, change the font, margins or orientation and resume. Check that reopening the bookmark returns you to the same spoken word. A manual turn while paused keeps playback paused.
+
+If **Audiobook** is missing, check the filenames, firmware and recording format. A missing or mismatched index leaves the EPUB readable. If the reader cannot read a section after one retry, playback stops. Reopen the book to try again. If the problem continues, copy the three reader files to a temporary folder, add the original `Book.words.timings` and run `--check` on that copy.
 
 [Back to installation](README.md)

@@ -10,8 +10,8 @@
 namespace {
 constexpr int LEVELS[] = {10, 25, 50, 75, 100};
 // Allow half a second to repaint, less the four blocks already in the driver.
-constexpr uint32_t LEAD = NarrationClock::RATE / 2 - HalBookAudio::DMA_FRAMES;
-constexpr uint32_t CHECKPOINT = 60 * NarrationClock::RATE;
+constexpr uint32_t LEAD = WordTimings::RATE / 2 - HalBookAudio::DMA_FRAMES;
+constexpr uint32_t CHECKPOINT = 60 * WordTimings::RATE;
 }  // namespace
 
 bool Narration::load(const std::string& book, const std::string& cache, int count) {
@@ -20,20 +20,17 @@ bool Narration::load(const std::string& book, const std::string& cache, int coun
   if (!Storage.exists(path.c_str())) path = base + ".mp3";
   if (!Storage.exists(path.c_str())) path = base + ".pcm";
   compressed = !path.ends_with(".pcm");
-  std::string cues;
   HalFile source;
-  if (!Storage.readFileToString("Audio", base + ".timings", 8192, cues) ||
-      !Storage.openFileForRead("Audio", path, source) || !clock.load(cues, count, source.fileSize64(), compressed))
+  if (!Storage.openFileForRead("Audio", path, source) || !words.load(base, book, source, count, compressed, samples))
     return false;
 
-  if (path.ends_with(".m4b")) words.load(base, book, source, clock, count, samples);
   bookmark = cache + "/narration.bin";
   temporary = bookmark + ".tmp";
   HalFile file;
   const auto backup = bookmark + ".bak";
   const auto& record = Storage.exists(bookmark.c_str()) ? bookmark : backup;
   if (Storage.exists(record.c_str()) && Storage.openFileForRead("Audio", record, file)) {
-    positioned = file.read(&frame, sizeof(frame)) == sizeof(frame) && frame < clock.end();
+    positioned = file.read(&frame, sizeof(frame)) == sizeof(frame) && frame < words.end();
     if (!positioned) frame = 0;
     if (path.ends_with(".mp3") && file.read(&decoder.resume, sizeof(decoder.resume)) != sizeof(decoder.resume))
       decoder.resume = {};
@@ -43,20 +40,18 @@ bool Narration::load(const std::string& book, const std::string& cache, int coun
 }
 
 // A display refresh can straddle a chapter change. The saved sample determines
-// the chapter for indexed books until a deliberate page change supersedes it.
+// the chapter until a deliberate page change supersedes it.
 int Narration::resumeSpine(int displayed) const {
-  return positioned && indexed() && !playing && clock.contains(displayed) ? clock.spineFor(frame) : displayed;
+  return positioned && !playing && words.contains(displayed) ? words.spineFor(frame) : displayed;
 }
 
-bool Narration::holdForPage(int spine) {
-  if (!indexed() && (!playing || current == spine)) return false;
+void Narration::holdForPage(int spine) {
   reposition = false;
   nextCue.reset();
   if (playing) {
     frame -= output.discard();
-    if (current != spine && clock.contains(spine)) frame = clock.start(spine);
+    if (current != spine && words.contains(spine)) frame = words.start(spine);
   }
-  return true;
 }
 
 void Narration::save() {
@@ -85,12 +80,8 @@ void Narration::pause() {
   decoder.close();
   if (audio) audio.close();
   if (playing) {
-    // Chapter-only books still reopen on the displayed chapter. Keep a
-    // boundary pause at its very end until the reader receives Step::Next.
-    if (!indexed() && clock.contains(current + 1) && frame >= clock.start(current + 1))
-      frame = clock.start(current + 1) - 1;
     save();
-    reposition = indexed();
+    reposition = true;
   }
   playing = false;
   waiting = Wait::None;
@@ -112,10 +103,10 @@ bool Narration::menuOpen() const { return controls && popup.isActive(); }
 void Narration::menu(int spine) {
   pause();
   spine = resumeSpine(spine);
-  if (!clock.contains(spine)) return error(StrId::STR_AUDIO_FILES);
-  frame = clock.resume(spine, frame);
+  if (!words.contains(spine)) return error(StrId::STR_AUDIO_FILES);
+  frame = words.resume(spine, frame);
   current = spine;
-  const auto seconds = frame / NarrationClock::RATE;
+  const auto seconds = frame / WordTimings::RATE;
   char title[80];
   snprintf(title, sizeof(title), "%s   %lu:%02lu", tr(STR_NARRATION), static_cast<unsigned long>(seconds / 60),
            static_cast<unsigned long>(seconds % 60));
@@ -145,8 +136,8 @@ void Narration::menu(int spine) {
         menu(current);
       });
     } else {
-      frame = clock.start(current);
-      reposition = indexed();
+      frame = words.start(current);
+      reposition = true;
       save();
       menu(current);
     }
@@ -170,13 +161,14 @@ void Narration::begin(bool headphones, bool pairOnly) {
 }
 
 void Narration::play() {
-  if (!Storage.openFileForRead("Audio", path, audio) || !seek(current)) return error(StrId::STR_AUDIO_FILES);
+  if (!selectChapter(current) || !Storage.openFileForRead("Audio", path, audio) || !seek(current))
+    return error(StrId::STR_AUDIO_FILES);
   if (!output.play(LEVELS[volume])) return error(StrId::STR_AUDIO_FAILED);
   saved = frame;
   positioned = true;
   waiting = Wait::None;
   playing = session = true;
-  reposition = indexed();
+  reposition = true;
   popup.dismiss();
 }
 
@@ -204,7 +196,7 @@ bool Narration::poll(int spine, bool powerClick, bool allowControls) {
     popup.dismiss();
     return true;
   }
-  if (!busy() && allowControls && clock.contains(spine) && (toggle || (event == Event::Play && session))) {
+  if (!busy() && allowControls && words.contains(spine) && (toggle || (event == Event::Play && session))) {
     current = resumeSpine(spine);
     begin(useHeadphones);
     return true;
@@ -252,11 +244,17 @@ bool Narration::poll(int spine, bool powerClick, bool allowControls) {
   return true;
 }
 
+bool Narration::selectChapter(int spine) {
+  if (words.select(spine)) return true;
+  positioned = false;
+  return false;
+}
+
 std::optional<Narration::Word> Narration::spokenWord() {
-  if (!positioned || !indexed()) return std::nullopt;
+  if (!positioned) return std::nullopt;
   const uint32_t at = submitted();
-  const int spine = clock.spineFor(at);
-  if (!words.select(spine, clock)) return std::nullopt;
+  const int spine = words.spineFor(at);
+  if (!selectChapter(spine)) return std::nullopt;
   return Word{spine, words.offset(at)};
 }
 
@@ -268,7 +266,7 @@ std::optional<uint32_t> Narration::spokenOffset(int spine) {
 
 void Narration::jump(int spine, uint32_t offset) {
   nextCue.reset();
-  if (!words.select(spine, clock)) return;
+  if (!selectChapter(spine)) return;
   const auto target = words.first(offset);
   if (!target) return;
   const bool persist = (session || Storage.exists(bookmark.c_str())) && !playing;
@@ -289,14 +287,14 @@ void Narration::jump(int spine, uint32_t offset) {
 
 void Narration::setPage(int spine, uint32_t start, std::optional<uint32_t> next, bool manual) {
   nextCue.reset();
-  if (!words.select(spine, clock)) return;
-  if (manual || (!playing && (!positioned || clock.resume(spine, frame) != frame))) jump(spine, start);
+  if (!selectChapter(spine)) return;
+  if (manual || (!playing && (!positioned || words.resume(spine, frame) != frame))) jump(spine, start);
   if (next && *next > start) nextCue = words.first(*next);
 }
 
 bool Narration::seek(int spine) {
   current = spine;
-  frame = clock.resume(spine, frame - output.discard());
+  frame = words.resume(spine, frame - output.discard());
   return openAtFrame();
 }
 
@@ -306,15 +304,15 @@ bool Narration::openAtFrame() {
 }
 
 void Narration::fill(int spine) {
-  if (!clock.contains(spine)) return;
+  if (!words.contains(spine)) return;
   if (spine != current && !seek(spine)) {
     feed = Feed::Failed;
     return;
   }
   if (feed != Feed::More) return;
   // Add at most 128 ms of sound per loop pass so the buttons stay responsive.
-  for (int i = 0; i < 8 && output.room() >= HalBookAudio::BLOCK && frame < clock.end(); ++i) {
-    const int count = std::min<uint32_t>(clock.end() - frame, HalBookAudio::BLOCK);
+  for (int i = 0; i < 8 && output.room() >= HalBookAudio::BLOCK && frame < words.end(); ++i) {
+    const int count = std::min<uint32_t>(words.end() - frame, HalBookAudio::BLOCK);
     const int n =
         compressed ? decoder.read(samples, count) : (audio.read(samples, count * 2) == count * 2 ? count : -1);
     if (n > 0) {
@@ -329,8 +327,8 @@ void Narration::fill(int spine) {
 }
 
 Narration::Step Narration::stream(int spine) {
-  if (!clock.contains(spine)) {
-    pause();
+  if (!selectChapter(spine)) {
+    error(StrId::STR_AUDIO_FILES);
     return Step::Stopped;
   }
   fill(spine);
@@ -345,8 +343,8 @@ Narration::Step Narration::stream(int spine) {
   }
   // Follow what has been heard. Decoding is already about two seconds further on.
   const uint32_t heard = submitted();
-  const bool last = !clock.contains(spine + 1);
-  if (!last && heard >= clock.start(spine + 1)) {
+  const bool last = !words.contains(spine + 1);
+  if (!last && heard >= words.start(spine + 1)) {
     nextCue.reset();
     current = spine + 1;
     return Step::Next;
@@ -355,12 +353,12 @@ Narration::Step Narration::stream(int spine) {
     nextCue.reset();
     return Step::Page;
   }
-  if (heard == frame && (feed != Feed::More || frame == clock.end())) {
+  if (heard == frame && (feed != Feed::More || frame == words.end())) {
     if (feed == Feed::Failed || !last) {
       error(StrId::STR_AUDIO_FILES);
       return Step::Stopped;
     }
-    frame = words.select(spine, clock) ? words.lastFrame() : clock.start(spine);
+    frame = words.lastFrame();
     pause();
     return Step::Stopped;
   }

@@ -54,10 +54,5 @@ struct StorageMock {
     f.data.open(path, std::ios::binary | std::ios::out);
     return f;
   }
-  bool readFileToString(const char*, const std::string& path, size_t cap, std::string& out) {
-    std::ifstream input(path, std::ios::binary);
-    out.assign(std::istreambuf_iterator<char>(input), {});
-    return !out.empty() && out.size() <= cap;
-  }
 };
 inline StorageMock Storage;

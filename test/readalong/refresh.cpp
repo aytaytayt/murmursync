@@ -1,5 +1,4 @@
 // Plays the demo through simulated page refreshes and counts the silence a listener would hear.
-// Build with -DOLD_READER to measure the version that waits for the panel.
 #include <Arduino.h>
 #include <MetalioEInk4PlusBoard.h>
 #include <Preferences.h>
@@ -27,12 +26,10 @@ struct Reader {
   }
   Step pass() {
     if (drawing()) {
-#ifndef OLD_READER
       if (serveMs && nowMs - servedAt >= serveMs) {
         servedAt = nowMs;
         player.fill(spine);
       }
-#endif
       delay(serveMs && serveMs < 10 ? serveMs : 10);
       return Step::Continue;
     }
@@ -41,9 +38,7 @@ struct Reader {
       ++spine;
       draw();
     }
-#ifndef OLD_READER
     delay(player.hungry() ? 3 : 10);  // Three milliseconds stands in for decoding eight blocks.
-#endif
     return step;
   }
 };
@@ -112,9 +107,7 @@ int main() {
     printf("%-44s %2d turns, %6.2f s of silence (%4.0f ms per turn), playback took %6.2f s, samples %s\n", c.name,
            r.turns, r.silent, 1000 * r.silent / r.turns, r.seconds, r.exact ? "exact" : "WRONG");
     ok = ok && r.exact;
-#ifndef OLD_READER
     ok = ok && r.silent == 0;
-#endif
   }
   return !ok;
 }

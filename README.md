@@ -47,12 +47,12 @@ This build checks the fork for online updates. While the fork has no published r
 
 ## Read and listen
 
-[Preparing a book](BOOKS.md) covers file names, the timestamp format and the optional word index. You supply the matching recordings and timing data.
+[Prepare a book](BOOKS.md) on your computer with an EPUB, its recording and one `Book.words.timings` file. Run `python3 word_index.py "Book.epub"`. Copy only **`Book.epub`, `Book.m4b` and `Book.words.idx`** to the reader. MP3 or raw PCM can replace the M4B.
 
 - Open the EPUB. In the reader menu choose **More → Audiobook** in Toolbar mode or **Audiobook** in List mode. Select **Play on speaker** or **AirPods / Bluetooth**. Use **Pair headphones** for a new headset. Once connected, select **Play on headphones**. Headset media buttons depend on the Bluetooth module and headset.
 - On a narrated page or in the Audiobook menu, double-click Power to start. After playback starts, a single press takes over the normal short-press action to pause or resume. Hold Power for more than 400 ms to sleep. Other screens keep their normal controls.
 - Tap the centre while playing to pause and open the controls. Use **More → Toggle Bookmark** in Toolbar mode or **Toggle Bookmark** in List mode to save or remove a marker. Use **Bookmarks** to return.
-- Without a usable word index the reader follows chapter starts. The same chapter mode works with MP3 or raw PCM.
+- Existing matching word indexes still work. This firmware ignores the old chapter file. Books without a valid index open as ordinary EPUBs.
 
 ## Development
 

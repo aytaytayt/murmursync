@@ -120,7 +120,7 @@ inline void verify(const std::string& file, const std::string& cache) {
   assert(r.section->currentPage == 0);
   r.addBookmark();
   assert(r.cachedBookmarks.empty() && r.bookmarkRemoved);
-  n.frame = n.clock.start(1) + 500 * 16;
+  n.frame = n.words.start(1) + 500 * 16;
   r.addBookmark();
   assert(r.cachedBookmarks.empty() && r.pendingSpokenBookmark && r.pendingSpokenBookmark->spine == 1);
   const auto captured = r.pendingSpokenBookmark->offset;

@@ -263,6 +263,7 @@ class EpubReaderActivity final : public ReaderActivity {
   OptionPopup readerDialog;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   std::unique_ptr<Narration> narration;
+  bool hasWordIndex = false;
   bool narrationRenderFailed = false;
   bool narrationManual = false;
   std::optional<Narration::Word> pendingSpokenBookmark;

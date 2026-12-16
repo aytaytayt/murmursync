@@ -1,7 +1,6 @@
-"""Create or verify Metalio word indexes from matching EPUB, M4B and timestamp files."""
+"""Build a Metalio word index from an EPUB, one recording and .words.timings."""
 
 import argparse
-from bisect import bisect_left
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -28,10 +27,8 @@ def require(ok, detail):
         raise ValueError(detail)
 
 
-def timings(path, *, chapters=False):
-    raw = path.read_bytes()
-    require(not chapters or len(raw) <= 8192, f"Chapter timing file exceeds 8 KiB: {path}")
-    text = raw.decode("ascii").replace("\r\n", "\n")
+def timings(path):
+    text = path.read_text(encoding="ascii")
     lines = text.removesuffix("\n").split("\n")
     require(all(line.isdigit() for line in lines), f"Invalid timestamps in {path}")
     times = list(map(int, lines))
@@ -69,20 +66,28 @@ def millis(seconds):
 
 
 def probe(audio):
+    if audio.suffix == ".pcm":
+        size = audio.stat().st_size
+        require(size % 2 == 0, "Expected complete 16-bit PCM samples")
+        return (size + 31) // 32, []  # 16 kHz mono, rounded up to the next millisecond.
     output = subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
-        "format=format_name,duration:chapter=start_time,end_time:stream=codec_name,profile,sample_rate,channels",
+        "format=format_name,duration:chapter=start_time:stream=codec_name,profile,sample_rate,channels",
         "-of", "json", str(audio.resolve())
     ])
     info = json.loads(output)
-    require("mp4" in info["format"]["format_name"].split(","), "Expected an MP4 container for M4B")
     streams = info["streams"]
     require(len(streams) == 1, "Expected a single audio stream")
     stream = streams[0]
-    require(stream["codec_name"] == "aac" and stream.get("profile") == "LC"
-            and 8000 <= int(stream["sample_rate"]) <= 48000 and stream["channels"] in (1, 2),
-            "Use AAC-LC, mono or stereo, 8000–48000 Hz")
-    return millis(info["format"]["duration"]), info.get("chapters", [])
+    formats = info["format"]["format_name"].split(",")
+    if audio.suffix == ".m4b":
+        require("mp4" in formats, "Expected an MP4 container for M4B")
+        require(stream["codec_name"] == "aac" and stream.get("profile") == "LC", "Use AAC-LC for M4B")
+    else:
+        require("mp3" in formats and stream["codec_name"] == "mp3", "Expected an MP3 recording")
+    require(8000 <= int(stream["sample_rate"]) <= 48000 and stream["channels"] in (1, 2),
+            "Use mono or stereo, 8000–48000 Hz")
+    return millis(info["format"]["duration"]), [millis(c["start_time"]) for c in info.get("chapters", [])]
 
 
 def checksum(data, value=2166136261):
@@ -91,9 +96,9 @@ def checksum(data, value=2166136261):
     return value
 
 
-def fingerprint(epub):
+def fingerprint(epub, audio):
     value = 2166136261
-    for path in (epub, epub.with_suffix(".m4b")):
+    for path in (epub, audio):
         size = path.stat().st_size
         require(512 <= size <= 0xffffffff, f"Unsupported size for {path}")
         with path.open("rb") as stream:
@@ -105,32 +110,38 @@ def fingerprint(epub):
 
 def encode(epub):
     require(epub.suffix.lower() == ".epub", "Pass an EPUB file")
-    sections = timings(epub.with_suffix(".timings"), chapters=True)
-    require(sections[0] == 0 and len(sections) <= 512, "Use 1–512 chapters starting at 0 ms")
+    recordings = [epub.with_suffix(ext) for ext in (".m4b", ".mp3", ".pcm")]
+    matches = [path for path in recordings if path.is_file()]
+    require(len(matches) == 1, "Use exactly one matching .m4b, .mp3 or .pcm recording")
+    audio = matches[0]
     starts = timings(epub.with_suffix(".words.timings"))
-    duration, tracks = probe(epub.with_suffix(".m4b"))
-    require(max(sections[-1], starts[-1]) < duration <= MAX_MS, "Cues or duration outside playback range")
-    ends = sections[1:] + [duration]
-    if tracks:
-        require(sections == [millis(t["start_time"]) for t in tracks]
-                and ends == [millis(t["end_time"]) for t in tracks], "M4B chapter boundaries differ from .timings")
+    duration, tracks = probe(audio)
+    require(starts[-1] < duration <= MAX_MS, "Cues or duration outside playback range")
 
-    directory, payload = bytearray(), bytearray()
-    texts = iter(bodies(epub))
-    for i, (start, end) in enumerate(zip(sections, ends), 1):
-        text = next(texts, None)
-        require(text is not None, f"Missing EPUB spine entry {i}")
+    entries, payload = [], bytearray()
+    cursor = 0
+    for i, text in enumerate(bodies(epub), 1):
+        require(i <= 512, "Use at most 512 EPUB spine entries")
         require(len(text) <= 65535, f"Entry {i} exceeds 65535 code points")
         offsets = [w.start() for w in TOKEN.finditer(text)]
-        times = starts[bisect_left(starts, start):bisect_left(starts, end)]
-        require(0 < len(times) == len(offsets) <= 4096,
-                f"Entry {i} has {len(offsets)} words and {len(times)} cues, expected equal counts in 1–4096")
-        cues = b"".join(struct.pack("<IH", t * 16, c) for t, c in zip(times, offsets, strict=True))
-        directory.extend(struct.pack("<4I", start * 16, 16 + 16 * len(sections) + len(payload),
-                                     len(times), checksum(cues)))
+        require(1 <= len(offsets) <= 4096, f"Entry {i} needs 1–4096 words")
+        require(cursor + len(offsets) <= len(starts), f"Too few word timings at entry {i}")
+        cues = b"".join(struct.pack("<IH", starts[cursor + j] * 16, c) for j, c in enumerate(offsets))
+        entries.append((cursor, len(payload), len(offsets), checksum(cues)))
         payload.extend(cues)
-    require(next(texts, None) is None, "More EPUB spine entries than chapter starts")
-    header = struct.pack("<4sIII", b"MWI1", len(sections), fingerprint(epub), checksum(directory))
+        cursor += len(offsets)
+    require(cursor == len(starts), f"EPUB has {cursor} words and {len(starts)} timings")
+
+    # Keep the recording's pauses when its chapters correspond to the EPUB.
+    directory = bytearray()
+    for i, (first, position, count, digest) in enumerate(entries):
+        start = starts[first] if i else 0
+        if len(tracks) == len(entries):
+            start = tracks[i]
+            require(start == 0 if not i else starts[first - 1] < start <= starts[first],
+                    f"Audio chapter {i + 1} disagrees with the word timings")
+        directory.extend(struct.pack("<4I", start * 16, 16 + 16 * len(entries) + position, count, digest))
+    header = struct.pack("<4sIII", b"MWI1", len(entries), fingerprint(epub, audio), checksum(directory))
     return header + directory + payload
 
 
