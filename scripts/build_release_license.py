@@ -13,6 +13,7 @@ import subprocess
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 LIBRARY_NOTICES = {
+    "AnimatedGIF": ("LICENSE",),
     "Arduino-wolfSSL": ("LICENSING", "COPYING"),
     "ArduinoJson": ("LICENSE.txt",),
     "JPEGDEC": ("LICENSE",),
@@ -49,8 +50,8 @@ def source_reference(directory: Path) -> str:
             f"{name}/{version}/{name}-{version}.tar.gz"
         )
     # Git dependencies keep their exact URL and revision in platformio.ini.
-    if directory.name == "JPEGDEC":
-        return "See the JPEGDEC URL and commit in platformio.ini."
+    if directory.name in ("AnimatedGIF", "JPEGDEC"):
+        return f"See the {directory.name} URL and commit in platformio.ini."
     raise ValueError(f"Missing source package metadata: {directory}")
 
 
@@ -101,12 +102,23 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
 
     framework = packages_dir / "framework-arduinoespressif32"
     text += section("Arduino-ESP32: source package", source_reference(framework))
+    plus = environment == "metalio_eink4_plus"
+    libs = packages_dir / "framework-arduinoespressif32-libs"
     idf = packages_dir / "framework-espidf"
-    if idf.is_dir():
+    idf_revision = "v5.5.5"
+    if plus:
+        version = json.loads((libs / "package.json").read_text())["version"]
+        idf_revision = version.split("+sha.")[1]
+        text += section("Arduino-ESP32 libraries", source_reference(libs))
+        text += section("MurmurSync notices", (PROJECT_DIR / "NOTICES.md").read_text(encoding="utf-8"))
+        for name in ("esp_audio_codec", "esp_extractor"):
+            notice = PROJECT_DIR / ".build" / "codecs" / f"{name}.LICENSE"
+            text += section(name, notice.read_text(encoding="utf-8"))
+    elif idf.is_dir():
         text += section("ESP-IDF: source package", source_reference(idf))
     text += section(
         "ESP-IDF source",
-        "https://github.com/espressif/esp-idf/tree/v5.5.5\n"
+        f"https://github.com/espressif/esp-idf/tree/{idf_revision}\n"
         "Some platform libraries arrive as binaries. Their source obligations remain open.\n"
         "See licenses/README.md for the remaining license questions.",
     )
@@ -135,7 +147,8 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         *framework.glob("cores/esp32/**/*.cpp"),
         *dependency_sources,
     ]
-    tinyusb = packages_dir / "framework-arduinoespressif32-libs/esp32s3/include/arduino_tinyusb/tinyusb/src/tusb.h"
+    chip = "esp32s31" if plus else "esp32s3"
+    tinyusb = libs / chip / "include/arduino_tinyusb/tinyusb/src/tusb.h"
     if tinyusb.is_file():
         paths.append(tinyusb)
     for name in (

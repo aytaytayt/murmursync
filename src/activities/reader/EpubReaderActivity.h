@@ -273,7 +273,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void syncNarrationPage();
   void manualNarrationTurn();
   bool hasNarration() const { return narration && !isAtEndOfBook(); }
-  bool preventAutoSleep() override { return narration && narration->busy(); }
 #else
   bool hasNarration() const { return false; }
 #endif
@@ -314,8 +313,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void onReturnFromEndOfBook() override;
 
   bool skipLoopDelay() override;
-  // Auto page turn is reading without input, so it must not trip the sleep timeout.
-  bool preventAutoSleep() override { return automaticPageTurnActive; }
+  bool preventAutoSleep() override {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (narration && narration->busy()) return true;
+#endif
+    return automaticPageTurnActive;
+  }
 
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition(int pageHint = -1) const;

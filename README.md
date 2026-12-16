@@ -1,96 +1,120 @@
-# Metalio Readalong
+# MurmurSync
 
-Read an EPUB while listening to its audiobook on the **Metalio E-Ink 4 Plus (ESP32-S31)**. This unofficial fork of [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) plays on the speaker or Bluetooth headphones. Playback works offline.
+MurmurSync turns the pages of your **Metalio E-Ink 4 Plus** as you listen to an audiobook. When you reopen the book, the reader finds the word you last heard.
 
-With a matching word index, pages follow the narration. A manual turn seeks to the first word starting on the new page. Bookmarks and resume follow the spoken text across changes to font, margins or orientation. The display stays still between page turns. There is no word highlighting.
+This unofficial [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) firmware supports only the **Plus model with the ESP32-S31 chip**.
 
-## Check your reader first
+[Use the reader](#use-the-reader) · [Install MurmurSync](#install-murmursync) · [Build the update](#build-the-update) · [Development](#development)
 
-This update is for an **existing, working CrossPoint installation** with **Settings → System → SD Card Firmware Update**. Confirm the exact model, chip and [partition layout](partitions.csv) with your current firmware provider. The target has 16 MiB of flash and two 6.25 MiB application slots at `0x10000` and `0x650000`.
+## What you can do
 
-- Stop if the model, layout or recovery procedure is uncertain. This guide does not cover first installation from stock, other Metalio models or repartitioning.
-- Back up your books, settings and reader-specific data. Keep a known-good app image and recovery instructions for this exact reader. The SD updater writes to the other slot and can overwrite data left there by older software.
-- This fork distributes [source only](NOTICES.md). A standard CrossPoint Metalio E-Ink 4 image targets a different chip. Use the Plus build below.
+- **Read hands-free.** The screen shows the next page as the narrator reaches it. The text stays still between turns, without word highlighting.
+- **Skip ahead or go back.** When you turn a page, the recording jumps to the first spoken word on that page.
+- **Keep your place.** Change the font, margins or screen orientation. MurmurSync finds your place in the new layout. Bookmarks take you back to the word you saved.
+- **Listen offline.** Use the built-in speaker or Bluetooth headphones. You can still read ordinary EPUBs without audio.
+
+## Use the reader
+
+If this is your first time, [install MurmurSync](#install-murmursync) before you open a narrated book.
+
+### Put a book on the reader
+
+You need an EPUB, a recording of the same edition and a list of word start times. **You supply the word times.** MurmurSync does not transcribe recordings. The [book guide](BOOKS.md) shows an example and covers M4B, MP3 and raw PCM audio.
+
+1. Put `Book.epub`, `Book.m4b` and `Book.words.timings` in one folder on your computer. Replace `Book` with the same title in each filename.
+2. Run the [book preparation tool](BOOKS.md#generate-and-check-the-index) once. It creates `Book.words.idx`, which connects each word to the recording.
+3. Copy **only the files in this table** into one folder on the reader’s SD card. Keep `Book.words.timings` on your computer.
+
+| File on the reader | What it contains |
+| --- | --- |
+| `Book.epub` | The text you read |
+| `Book.m4b` | The audiobook you hear |
+| `Book.words.idx` | The word index that keeps them in sync |
+
+### Start listening
+
+Open the EPUB and choose **More → Audiobook** in the reader menu. In List mode, choose **Audiobook** directly. Select **Volume** and start at a low setting.
+
+- **Speaker.** Choose **Play on speaker**.
+- **New headphones.** Put your headphones in pairing mode. Choose **Pair headphones** in the Audiobook menu and select your headphones. When the menu returns, choose **Play on headphones**.
+- **Saved headphones.** Choose **AirPods / Bluetooth** to reconnect and play. If your headphones are already connected, choose **Play on headphones**.
+
+Tap the centre of the page to pause and open the controls.
+
+| To do this | Use this control |
+| --- | --- |
+| Start from the page or the Audiobook menu | Double-click **Power**. |
+| Pause or resume after playback starts | Press **Power** once. |
+| Move backwards or forwards | Turn a page as usual. If you paused the audio, it stays paused. |
+| Save or remove a bookmark | Choose **More → Toggle Bookmark** in the toolbar or **Toggle Bookmark** in List mode. |
+| Return to a bookmark | Open **Bookmarks** and select the entry. |
+| Put the reader to sleep | Hold **Power** for more than 0.4 seconds. |
+
+If **Audiobook** is missing, check the three filenames and [verify the index](BOOKS.md#check-playback). The reader opens the EPUB on its own if it cannot match the audio and index.
+
+## Install MurmurSync
+
+**Check your model first.** This pre-release is for the **Metalio E-Ink 4 Plus (ESP32-S31)** only. Back up your books and settings. Charge the reader and keep a working copy of your current firmware and its recovery instructions. Stop if you cannot confirm the model or how to restore it.
+
+**[Download MurmurSync for the Plus (.bin, 6.5 MB)](https://github.com/aytaytayt/murmursync/releases/download/2.1.0-murmursync.1/murmursync-metalio-eink4-plus.bin)** · [Release notes and checksum](https://github.com/aytaytayt/murmursync/releases/tag/2.1.0-murmursync.1)
+
+You only need the `.bin` file to install the update. This pre-release has passed software checks. It still needs testing on a physical Plus. [Check the download](#check-the-download), then choose **one** method below.
+
+### Install from the SD card
+
+Use this method if your Plus already runs CrossPoint and has **SD Card Firmware Update**. The SD update keeps the current startup software and [storage layout](#how-it-works). Confirm that your layout matches before you start.
+
+1. Copy the verified `.bin` to the top level of the SD card, outside any folders. Safely eject the card and put it back in the reader.
+2. Open **Settings → System → SD Card Firmware Update**. Select the file you copied. Check the filename and confirm once.
+3. Leave the power and card connected until the reader restarts. The update writes to the other app slot and can replace an older copy of your firmware.
+
+### Install with the CrossPoint website
+
+The website also replaces the bootloader and partition table. These control how the reader starts and where it stores data. Only use this method if you know how to recover your reader over USB.
+
+1. Open the [CrossPoint installer](https://crosspointreader.com/install) in Chrome or Edge on a computer. Select **Metalio → Metalio E-INK4 Plus**.
+2. Open **Advanced options → Custom .bin**. Choose the verified MurmurSync file.
+3. Connect the reader with a USB data cable. Select **Flash**, choose the reader and follow the website’s instructions. Leave the cable connected until the installer finishes.
+
+After either method, open a prepared book and check that **Audiobook** appears. The version number can match CrossPoint. If the reader still starts but you need to go back, use the SD menu with your saved compatible app. Otherwise, follow the recovery instructions for your model.
+
+### Check the download
+
+A checksum tells you whether your copy matches the original. Open a terminal in the download folder. Run the command for your computer and compare the result with the SHA-256 on the release page. Ignore capitalisation. If the values differ, stop and download the file again.
+
+| Computer | Command |
+| --- | --- |
+| Windows PowerShell | `Get-FileHash .\murmursync-metalio-eink4-plus.bin` |
+| macOS | `shasum -a 256 murmursync-metalio-eink4-plus.bin` |
+| Linux | `sha256sum murmursync-metalio-eink4-plus.bin` |
 
 ## Build the update
 
-### In your browser
+You can skip this section if you downloaded the pre-release. A build from `main` includes the latest changes, which may have had less testing.
 
-You can build the **6.5 MB** SD update in your own GitHub Codespace. This works from Windows, macOS or Linux without installing a compiler.
+1. [Open MurmurSync in GitHub Codespaces](https://codespaces.new/aytaytayt/murmursync). Sign in, create a codespace on `main` and wait for setup.
+2. Run `python build.py` in the terminal. The first build downloads the tools and takes several minutes.
+3. Wait for **SD update ready**. Open `dist` in the file explorer. Right-click the exact `.bin` file the command printed and choose **Download**.
+4. [Check the download](#check-the-download) using your file’s name and the SHA-256 from **your build**. Then follow the [installation steps](#install-murmursync).
+5. [Delete the codespace](https://github.com/codespaces) when you finish. [GitHub usage limits and charges](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces) can apply.
 
-1. [Open Metalio Readalong in GitHub Codespaces](https://codespaces.new/aytaytayt/metalio-readalong). Sign in, create a codespace on `main` and wait for setup to finish.
-2. In the terminal, run `python build.py`. The first build downloads the tools and can take several minutes.
-3. After **SD update ready** appears, open `dist` in the file explorer. Right-click the exact `metalio-eink4-plus-readalong-<hash>.bin` it printed and choose **Download**. Keep the printed SHA-256 to verify your copy.
-4. [Delete the codespace](https://github.com/codespaces) after downloading your file if you no longer need it. [GitHub usage limits and charges](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces) can apply. Keep books and backups on your computer.
+## How it works
 
-### On your computer
+The [index tool](word_index.py) reads the EPUB in order and matches each word to a start time in milliseconds. It checks the word count and timing order. It cannot tell whether the narrator read a different sentence. You only need one timing file for the whole book.
 
-On x86-64 Ubuntu 24.04 or Ubuntu under WSL 2, work in your Linux home directory. PlatformIO's tools and caches used about 11 GB on our test system. Allow extra space for the source, downloads and build files.
+The reader maps the words to the pages in your current layout. The audio position tells it which page to show. Within a section it starts each page turn about 0.44 seconds early so the e-ink screen has time to refresh. The next section opens at its indexed start. Headphone and screen delays can vary.
 
-```bash
-sudo apt update
-sudo apt install -y git build-essential python3-venv curl ca-certificates xz-utils
-git clone --depth 1 https://github.com/aytaytayt/metalio-readalong.git
-cd metalio-readalong
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python build.py
-```
+MurmurSync stores a word position for each bookmark and for resume. When you change the layout, the reader finds the page that contains that word.
 
-A [source ZIP](https://github.com/aytaytayt/metalio-readalong/archive/refs/heads/main.zip) also works. Instead of cloning, extract it into a fresh directory and open a terminal beside `build.py`. Git is still needed for the SDK.
-
-Both routes run the same tests and check the size, chip, board tag, segments, checksum, embedded hash and Readalong features. The script never connects to a reader. If memory runs low, try `python build.py -j 2`. Use only the file printed by a successful run. Older files can remain in `dist`.
-
-## Install from the SD card
-
-Check the file against the printed SHA-256. Run `Get-FileHash` in PowerShell, `shasum -a 256` on macOS or `sha256sum` on Linux followed by the filename. Stop if the hashes differ.
-
-1. Charge the reader and keep power stable. Copy the verified `.bin` to the root of its SD card. In WSL, run `explorer.exe dist` to open the output folder in Windows. Safely eject the card and put it in the reader.
-2. Open **Settings → System → SD Card Firmware Update**. Select the exact app filename and check the confirmation. Cancel if any check fails. Never substitute a full-flash dump, bootloader, partition table or factory image.
-3. Confirm once. Leave power and the card connected until the update and restart finish. The version string can match upstream. Open a [prepared book](BOOKS.md) and check that **Audiobook** appears in the reader menu.
-4. Start playback at low volume. Let two pages turn, turn back manually, pause, change the font and resume. Add a bookmark and reopen it after rotating the display. Check the words you hear against the page. Also try a normal EPUB without narration.
-
-This build checks the fork for online updates. While the fork has no published release, the reader reports no update. Use the SD card method above.
-
-**Recovery.** If the reader still boots, use the same SD menu with the known-good compatible app you saved. If it cannot boot, follow the recovery procedure supplied for your own model and firmware. Installing an upstream update can remove read-along support. Keep your original book files and backups.
-
-## Read and listen
-
-[Prepare a book](BOOKS.md) on your computer with an EPUB, its recording and one `Book.words.timings` file. Run `python3 word_index.py "Book.epub"`. Copy only **`Book.epub`, `Book.m4b` and `Book.words.idx`** to the reader. MP3 or raw PCM can replace the M4B.
-
-- Open the EPUB. In the reader menu choose **More → Audiobook** in Toolbar mode or **Audiobook** in List mode. Select **Play on speaker** or **AirPods / Bluetooth**. Use **Pair headphones** for a new headset. Once connected, select **Play on headphones**. Headset media buttons depend on the Bluetooth module and headset.
-- On a narrated page or in the Audiobook menu, double-click Power to start. After playback starts, a single press takes over the normal short-press action to pause or resume. Hold Power for more than 400 ms to sleep. Other screens keep their normal controls.
-- Tap the centre while playing to pause and open the controls. Use **More → Toggle Bookmark** in Toolbar mode or **Toggle Bookmark** in List mode to save or remove a marker. Use **Bookmarks** to return.
-- Existing matching word indexes still work. This firmware ignores the old chapter file. Books without a valid index open as ordinary EPUBs.
+The [Plus layout](partitions.csv) uses 16 MiB of flash with two 6.25 MiB app slots at `0x10000` and `0x650000`.
 
 ## Development
 
-Use `main` for Readalong. In a clean clone, run `git pull --ff-only origin main` to update it. With the Python environment above active, you can also use the [CrossPoint Plus](https://github.com/crosspoint-reader/crosspoint-reader/tree/feat-metalio-eink4plus) target directly.
+- [Build locally on Linux or WSL](docs/contributing/getting-started.md#murmursync). Run `python build.py` for the checked app or `pio run -e metalio_eink4_plus` for the CrossPoint target.
+- Run `python build.py --test-only` for the [reader simulations](test/readalong) and remote button tests. [GitHub Actions](.github/workflows/ci.yml) tests and builds the Plus firmware on pushes to `main` and pull requests.
+- On a Plus, check two automatic turns, a manual turn, a font change, a bookmark after rotation, speaker and Bluetooth playback, and an ordinary EPUB. Report the model, source revision and steps. Keep personal books and device data private.
+- [Merge CrossPoint changes](docs/contributing/getting-started.md#merge-crosspoint-changes) from the Plus branch. The reader checks this fork for stable updates. It skips pre-releases, so install this one manually.
 
-```bash
-git submodule update --init --recursive --depth 1
-pio run -e metalio_eink4_plus
-```
+## License
 
-PlatformIO prepares the [verified audio libraries](scripts/readalong-codecs.sha256) for the Plus and writes `.pio/build/metalio_eink4_plus/firmware.bin`. Plain `pio run` selects CrossPoint's default board. Use `python build.py` for a checked SD update in `dist`.
-
-Run `python build.py --test-only` for the [Readalong simulations](test/readalong) and remote button tests without downloading the audio libraries or installing PlatformIO. Host tests exercise timing, layout and controls. Check audio, Bluetooth, display refresh and SD installation on a real Plus. [GitHub Actions](.github/workflows/ci.yml) runs the same full build on changes to `main` and pull requests. The workflow publishes no firmware.
-
-### Merging CrossPoint changes
-
-Use a full clone for merging the [CrossPoint Plus branch](https://github.com/crosspoint-reader/crosspoint-reader/tree/feat-metalio-eink4plus). If you cloned with `--depth 1`, run `git fetch --unshallow origin` first. Work on a branch based on `main` and add the upstream remote once.
-
-```bash
-git remote add upstream https://github.com/crosspoint-reader/crosspoint-reader.git
-git fetch upstream
-git merge upstream/feat-metalio-eink4plus
-```
-
-Resolve any conflicts and review the Readalong changes. If CrossPoint changed `freeink-sdk`, set `ZIP_SDK` in [build.py](build.py) to the revision shown by `git rev-parse :freeink-sdk`. The build checks that ZIP downloads and clones use the same SDK. Update [dependency notices](NOTICES.md) and run the full build before sharing the changes.
-
-When reporting an issue, include the model, revision and steps. Keep device dumps, serial numbers, Bluetooth addresses and books private.
-
-## Licence
-
-The original contributions to Metalio Readalong are available under the [MIT licence](LICENSE). See [source and dependency notices](NOTICES.md) for CrossPoint, third-party components and compiled firmware.
+The [MIT license](LICENSE) covers the original MurmurSync contributions. CrossPoint and third-party components keep their own terms. See the [firmware and dependency notices](NOTICES.md) and the [release license file](https://github.com/aytaytayt/murmursync/releases/download/2.1.0-murmursync.1/LICENSE).

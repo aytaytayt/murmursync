@@ -1,4 +1,4 @@
-name: Metalio Readalong
+name: MurmurSync
 
 on:
   push:
